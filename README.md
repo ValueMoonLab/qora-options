@@ -162,8 +162,8 @@ python3 viz/test_surface_anim.py
 
 ### 统一 CLI（可选）
 
-不想记一堆脚本参数时，可以用 `scripts/qora.py`（纯 stdlib，逐个路由到上面的脚本；
-不新增依赖、不改变直接调脚本的用法）：
+不想记一堆脚本参数时，可以用 `scripts/qora.py`（只做路由，逐个调到上面的脚本；
+不改变直接调脚本的用法；`--compare` 省略 `--day` 时会惰性用 pandas 读合并 parquet 的最新日期）：
 
 ```bash
 alias qora='python3 /path/to/qora-options/scripts/qora.py'
@@ -171,6 +171,7 @@ alias qora='python3 /path/to/qora-options/scripts/qora.py'
 qora fetch 20250101 20251231   # 调 scripts/etf_iv_fetch.py（省略日期=今天）
 qora merge                     # 调 scripts/merge_iv.py
 qora surface --days 60         # 调 viz/build_surface_anim.py
+qora surface --compare 510050 510300 --day 20261202  # 调 viz/build_compare.py
 qora analyze --days 60         # moneyness -> iv_skew -> skew_metrics -> iv_vrp -> signals
 qora status --history 10       # 读 $QORA_DATA_DIR/logs/last_status.json
 qora report                    # 调 scripts/integrity_report.py

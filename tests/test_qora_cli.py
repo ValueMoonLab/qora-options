@@ -74,13 +74,74 @@ def test_surface_days_and_unknown_args_passthrough(rec, data_dir):
     assert cmd[2:] == ["--days", "30", "--inline-vendor"]
 
 
-def test_surface_compare_snapshot_forwarded(rec, data_dir):
-    assert qora.main(["surface", "--compare", "20260101", "20260201",
-                      "--snapshot", "20260301,510300"]) == 0
+def test_surface_compare_routes_to_build_compare(rec, data_dir):
+    assert qora.main(["surface", "--compare", "510050", "510300",
+                      "--day", "20261202", "--inline-vendor"]) == 0
     cmd = rec.calls[0]["cmd"]
-    assert "--compare" in cmd and cmd.count("20260101") == 1
-    assert "--snapshot" in cmd and "20260301,510300" in cmd
-    assert cmd[cmd.index("--days") + 1] == "60"
+    assert Path(cmd[1]).name == "build_compare.py"
+    # build_compare.py 不认识 --days/--compare，只收 --day/--a/--b 与透传参数
+    assert cmd[2:] == ["--day", "20261202", "--a", "510050", "--b", "510300",
+                       "--inline-vendor"]
+
+
+def test_surface_compare_snapshot_is_store_true_flag(rec, data_dir):
+    assert qora.main(["surface", "--compare", "510050", "510300",
+                      "--day", "20261202", "--snapshot"]) == 0
+    cmd = rec.calls[0]["cmd"]
+    assert Path(cmd[1]).name == "build_compare.py"
+    assert cmd[2:] == ["--day", "20261202", "--a", "510050", "--b", "510300",
+                       "--snapshot"]
+
+
+def test_surface_compare_default_day_from_merged_parquet(rec, data_dir, monkeypatch):
+    seen = {}
+
+    def fake_latest(src=None):
+        seen["src"] = src
+        return "20261202"
+
+    monkeypatch.setattr(qora, "_latest_merged_day", fake_latest)
+    assert qora.main(["surface", "--compare", "510050", "510300",
+                      "--src", "custom.parquet"]) == 0
+    assert seen["src"] == "custom.parquet"
+    cmd = rec.calls[0]["cmd"]
+    assert Path(cmd[1]).name == "build_compare.py"
+    assert cmd[2:] == ["--day", "20261202", "--a", "510050", "--b", "510300",
+                       "--src", "custom.parquet"]
+
+
+def test_latest_merged_day_reads_parquet_dates(tmp_path):
+    pd = pytest.importorskip("pandas")
+    src = tmp_path / "etf_option_iv.parquet"
+    # synthetic：仅用于验证“取最大日期”的纯读取逻辑
+    pd.DataFrame({"date": ["20261130", "20261202", "20261201"]}).to_parquet(src)
+    assert qora._latest_merged_day(src) == "20261202"
+
+
+def test_latest_merged_day_missing_file_is_friendly(tmp_path):
+    with pytest.raises(SystemExit) as excinfo:
+        qora._latest_merged_day(tmp_path / "nope.parquet")
+    assert "--day" in str(excinfo.value)
+
+
+def test_surface_snapshot_animation_mode_keeps_string(rec, data_dir):
+    assert qora.main(["surface", "--snapshot", "20261202,510050"]) == 0
+    cmd = rec.calls[0]["cmd"]
+    assert Path(cmd[1]).name == "build_surface_anim.py"
+    assert cmd[2:] == ["--days", "60", "--snapshot", "20261202,510050"]
+
+
+def test_surface_day_without_compare_is_rejected(rec, data_dir, capsys):
+    assert qora.main(["surface", "--day", "20261202"]) == 2
+    assert rec.calls == []
+    assert "--day 只在 --compare 模式下有效" in capsys.readouterr().err
+
+
+def test_surface_compare_snapshot_value_is_rejected(rec, data_dir, capsys):
+    assert qora.main(["surface", "--compare", "510050", "510300",
+                      "--snapshot", "20261202,510050"]) == 2
+    assert rec.calls == []
+    assert "不带参数的开关" in capsys.readouterr().err
 
 
 def test_analyze_order_and_failure_continues(rec, data_dir):
