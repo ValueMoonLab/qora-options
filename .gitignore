@@ -1,0 +1,11 @@
+data/
+*.parquet
+__pycache__/
+.venv/
+*.png
+*.log
+.progress_state.json
+journal.csv
+ledger.csv
+trades.csv
+codex_*.log

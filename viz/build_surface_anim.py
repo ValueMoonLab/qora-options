@@ -1,12 +1,40 @@
-"""Build 60-trading-day animated IV surface page from etf_option_iv.parquet."""
-import json, calendar
-import pandas as pd, numpy as np
+"""Build an animated IV surface page from a merged etf_option_iv parquet.
 
-SRC = '/root/.hermes/local_finance_db/etf_option_iv.parquet'
-OUT = '/root/.hermes/data/dashboard/surface_anim.html'
+用法: python3 viz/build_surface_anim.py [--src FILE] [--out HTML]
+          [--vendor DIR] [--days N] [--inline-vendor]
+
+默认读 $QORA_DATA_DIR/etf_option_iv.parquet，写 $QORA_DATA_DIR/dashboard/surface_anim.html，
+HTML 内 <script src="vendor/..."> 为相对路径。--inline-vendor 可把两个 js 内联成单文件。
+"""
+import argparse
+import calendar
+import json
+import os
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+DATA = Path(os.environ.get("QORA_DATA_DIR", "./data"))
+DEFAULT_SRC = DATA / "etf_option_iv.parquet"
+DEFAULT_OUT = DATA / "dashboard" / "surface_anim.html"
+
+_ap = argparse.ArgumentParser(description="生成 IV 曲面动画 HTML")
+_ap.add_argument("--src", default=str(DEFAULT_SRC), help="合并后的 parquet")
+_ap.add_argument("--out", default=str(DEFAULT_OUT), help="输出 HTML")
+_ap.add_argument("--vendor", default=str(Path(__file__).resolve().parent / "vendor"),
+                 help="echarts vendor 目录（默认 viz/vendor）")
+_ap.add_argument("--days", type=int, default=60, help="回放交易日数（默认 60）")
+_ap.add_argument("--inline-vendor", action="store_true",
+                 help="把 vendor 内联进 HTML，生成单文件零依赖")
+args = _ap.parse_args()
+
+SRC, OUT, VENDOR = Path(args.src), Path(args.out), Path(args.vendor)
+if not SRC.exists():
+    raise SystemExit(f"找不到合并文件 {SRC}，请先运行 scripts/merge_iv.py")
 
 df = pd.read_parquet(SRC)
-dates = sorted(df.date.unique())[-60:]
+dates = sorted(df.date.unique())[-args.days:]
 
 NAMES = {'510050': '上证50ETF', '510300': '沪深300ETF', '510500': '中证500ETF',
          '588000': '科创50ETF', '588080': '科创板50ETF'}
@@ -476,9 +504,30 @@ window.addEventListener('resize', function(){
 </html>
 '''
 
+def _script_tags():
+    if args.inline_vendor:
+        chunks = []
+        for name in ("echarts.min.js", "echarts-gl.min.js"):
+            js = VENDOR / name
+            if not js.exists():
+                raise SystemExit(f"--inline-vendor 需要 {js}")
+            chunks.append("<script>" + js.read_text(encoding="utf-8") + "</script>")
+        return "\n".join(chunks)
+    return ('<script src="vendor/echarts.min.js"></script>\n'
+            '<script src="vendor/echarts-gl.min.js"></script>')
+
+_external = ('<script src="vendor/echarts.min.js"></script>\n'
+             '<script src="vendor/echarts-gl.min.js"></script>')
 html = HTML.replace('__DATA__', data_js)
-open(OUT, 'w', encoding='utf-8').write(html)
+html = html.replace(_external, _script_tags())
+html = (html.replace('60 日回放', f'{args.days} 日回放')
+            .replace('最近 60 个交易日', f'最近 {args.days} 个交易日'))
+OUT.parent.mkdir(parents=True, exist_ok=True)
+OUT.write_text(html, encoding="utf-8")
 print('wrote', OUT, f'{len(html)/1024:.1f} KB')
+if not args.inline_vendor and VENDOR.resolve() != (OUT.resolve().parent / "vendor"):
+    print(f'提示: HTML 输出在 {OUT.parent}；请把 vendor 目录（echarts.min.js / echarts-gl.min.js）'
+          f'放到 HTML 同级，或加 --inline-vendor 生成单文件零依赖。')
 print('frames', len(frames), dates[0], '->', dates[-1])
 print('rows/frame hist', {k: rowcounts.count(k) for k in sorted(set(rowcounts))})
 print('cells', valid_tot, '/', cell_tot, f'{100*valid_tot/cell_tot:.1f}%')
