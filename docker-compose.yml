@@ -1,0 +1,28 @@
+# 单服务部署：命名卷 qora-data 持久化 /data，容器内 cron 每工作日 16:30 跑 run_daily.sh。
+services:
+  qora:
+    build:
+      context: .
+      # 国内构建可选：把 pip 指向公共镜像（也可用
+      # `docker compose build --build-arg PIP_INDEX_URL=...` 覆盖）。
+      # args:
+      #   PIP_INDEX_URL: https://pypi.tuna.tsinghua.edu.cn/simple
+    image: qora-options:latest
+    container_name: qora
+    environment:
+      TZ: Asia/Shanghai
+      QORA_DATA_DIR: /data
+      # 每日定时（cron 表达式，默认工作日 16:30，A 股收盘后）
+      # QORA_CRON: "30 16 * * 1-5"
+      # 告警 webhook（可选；只从环境变量读取，请勿提交真实地址）
+      # QORA_ALERT_WEBHOOK: "https://example.invalid/qora-alert"
+    volumes:
+      - qora-data:/data
+      # 想直接在宿主机看数据文件时，用绑定挂载替换上一行：
+      # - ./data:/data
+    restart: unless-stopped
+
+volumes:
+  qora-data:
+    # 固定卷名，便于 docker run -v qora-data:/data 与 compose 共用同一份数据
+    name: qora-data

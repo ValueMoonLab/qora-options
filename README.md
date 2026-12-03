@@ -30,6 +30,10 @@ qora-options 只做两件事：
 - **移动端看板**：`scripts/build_mobile.py` 生成单文件 HTML（内联 SVG，无 CDN）。
 - **60 交易日 3D IV 曲面动画**：`viz/build_surface_anim.py` 输出 ECharts GL 页面，
   vendor 本地化、零外链，支持 `--inline-vendor` 生成单文件版。
+- **同日双标的曲面对比**：`viz/build_compare.py` 输出同日 A/B 两个标的的并排曲面与
+  ΔIV 色差曲面，只在双方都有观测的网格点计算差值。
+- **截面快照导出**：动画页 `--snapshot YYYYMMDD,标的`、对比页 `--snapshot` 用 Playwright
+  把指定帧截成 PNG，写入 `$QORA_DATA_DIR/snapshots/`。
 - **E2E 测试**：`viz/test_surface_anim.py` 用 Playwright 打开页面、逐帧截图并校验渲染。
 
 ## 使用边界 / Scope of Use
@@ -149,6 +153,21 @@ python3 scripts/progress_report.py --total N  # 设定目标交易日数后显�
 python3 scripts/integrity_report.py --calendar auto
 ```
 
+### 双曲面对比与快照（可选）
+
+```bash
+# 同日 A/B 两个标的的曲面 + ΔIV 色差（默认写 dashboard/compare.html）
+python3 viz/build_compare.py --day 20261130 --a 510050 --b 510300
+
+# 生成后截图（需 requirements-dev.txt + python3 -m playwright install chromium）
+python3 viz/build_surface_anim.py --snapshot 20261130,510050   # -> snapshots/snapshot_20261130_510050.png
+python3 viz/build_compare.py --day 20261130 --a 510050 --b 510300 --snapshot
+```
+
+`build_compare.py` 的 `--snapshot` 是不带参数的开关；动画页的 `--snapshot` 需要
+`YYYYMMDD,标的`。`qora surface --compare 510050 510300` 与
+`qora surface --snapshot 20261130,510050` 分别路由到这两个脚本。
+
 测试：
 
 ```bash
@@ -259,6 +278,120 @@ qora report                    # 调 scripts/integrity_report.py
 
 `examples/surface_anim.html` 是已生成的成品示例，可直接双击打开：离线、零外链，
 页面通过相对路径引用 `examples/vendor/` 下的 echarts 两个 js。
+
+## Docker 部署 / Docker Deployment
+
+镜像基于 `python:3.11-slim`，内置 `cron`、`curl`、`tzdata`。容器启动时由
+`docker/entrypoint.sh` 生成 `/etc/cron.d/qora`，按 `QORA_CRON`（默认 `30 16 * * 1-5`，
+北京时间工作日 16:30，A 股收盘后）定时执行 `bash /app/scripts/run_daily.sh`，然后
+`exec cron -f` 前台运行。数据统一写入 `/data`。
+
+```bash
+docker compose up -d --build                         # 构建并后台启动
+docker compose logs -f qora                          # 入口/cron 日志（任务输出在 /data/logs/）
+docker compose exec qora bash scripts/run_daily.sh   # 手动跑一次（同容器、同数据卷）
+```
+
+首次启动不会立即采集；建议先 `exec` 手动跑一次确认能拿到数据，之后交给 cron。
+`docker run` 手动覆盖同样可用，参数会原样传给入口脚本：
+
+```bash
+docker run --rm -v qora-data:/data qora-options:latest bash scripts/run_daily.sh 20261127
+```
+
+环境变量（compose 中已给出注释模板）：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `TZ` | `Asia/Shanghai` | 容器与 cron 时区 |
+| `QORA_CRON` | `30 16 * * 1-5` | cron 表达式，仅容器默认入口使用 |
+| `QORA_ALERT_WEBHOOK` | 未设置 | 设置后 `run_daily.sh` 用 `curl` POST 失败告警；未设置只写 `logs/alerts.log` |
+| `QORA_DATA_DIR` | `/data` | 镜像内固定为 `/data`，与 `VOLUME` 一致 |
+
+数据持久化：`docker-compose.yml` 使用命名卷 `qora-data` 挂到 `/data`。想直接在宿主机看文件，
+把 `volumes` 换成绑定挂载 `./data:/data`（compose 文件里有注释行）。备份可用
+`docker compose cp qora:/data ./data-backup`，或直接备份该命名卷。
+
+国内网络提示：
+
+- pip 走公共镜像：`docker compose build --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple`
+  （compose 文件里也有注释掉的 `args`）。
+- `docker pull` 基础镜像慢时，可给 daemon 配 `registry-mirrors`（如公共加速地址
+  `https://docker.m.daocloud.io`），或先拉 `docker.m.daocloud.io/library/python:3.11-slim`
+  再 `docker tag`；也可使用 `registry.cn-hangzhou.aliyuncs.com` 提供的公共镜像地址。
+
+**English**
+
+The image is based on `python:3.11-slim` with `cron`, `curl`, and `tzdata`. On start,
+`docker/entrypoint.sh` renders `/etc/cron.d/qora`, schedules
+`bash /app/scripts/run_daily.sh` at `QORA_CRON` (default `30 16 * * 1-5`, Asia/Shanghai,
+after the A-share close), and then runs `exec cron -f`. All data lives under `/data`.
+
+```bash
+docker compose up -d --build
+docker compose logs -f qora
+docker compose exec qora bash scripts/run_daily.sh
+```
+
+Override `TZ`, `QORA_CRON`, or `QORA_ALERT_WEBHOOK` via the compose `environment` block.
+The first start does not fetch immediately; run the pipeline once with `exec` before
+relying on cron. A named volume `qora-data` persists `/data`; switch to `./data:/data`
+for a bind mount, or back up with `docker compose cp qora:/data ./data-backup`.
+For slow networks, build with
+`--build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple`, and use a public
+registry mirror such as `https://docker.m.daocloud.io` (or a public
+`registry.cn-hangzhou.aliyuncs.com` address) for the base image.
+
+## 故障排查 / Troubleshooting
+
+命令均在仓库根目录执行；数据根目录默认 `./data`（容器内为 `/data`），
+用 `${QORA_DATA_DIR:-./data}` 同时兼容两者。把示例日期 `20261127` 换成目标交易日。
+
+### 1. akshare 空返回 / 采集失败
+
+- 症状：`etf_iv_fetch.py` 打印 `FAIL` 或 `empty`，当天没有新的日文件。
+- 排查：`python3 scripts/etf_iv_fetch.py 20261127 20261127; cat "${QORA_DATA_DIR:-./data}/logs/last_status.json"`
+- 修复：等几分钟后单日重试（接口限速常见），成功后重跑 `python3 scripts/merge_iv.py`；
+  `last_status.json` 的 `step` / `error` 会指出失败步骤。
+
+### 2. parquet 半截文件 / 合并失败
+
+- 症状：`merge_iv.py` 读取或校验报错，或某个交易日没进合并表。
+- 排查：`python3 -c "import pyarrow.parquet as pq; pq.read_metadata('${QORA_DATA_DIR:-./data}/etf_option_iv/iv_20261127.parquet')"; ls "${QORA_DATA_DIR:-./data}/quarantine/"`
+- 修复：`read_metadata` 抛异常说明单文件损坏；`merge_iv.py` 会把 md5 不符的整日移到
+  `quarantine/iv_YYYYMMDD.checksum.parquet`（原因见同名 `.reason.txt`），脏行隔离到
+  `quarantine/iv_YYYYMMDD.dirty.parquet`。删除损坏日文件后单日重采，再跑 `merge_iv.py`。
+
+### 3. vendor 路径错 / 曲面页空白
+
+- 症状：打开 `surface_anim.html` 空白，控制台 404 `vendor/echarts.min.js` 或 `echarts-gl.min.js`。
+- 排查：`ls viz/vendor/ && python3 viz/build_surface_anim.py --inline-vendor`
+- 修复：`viz/vendor/` 应含 `echarts.min.js` 与 `echarts-gl.min.js`；非内联页需把 vendor
+  放到 HTML 同级（`cp -r viz/vendor "${QORA_DATA_DIR:-./data}/dashboard/vendor"`），
+  或直接用 `--inline-vendor` 生成单文件零依赖页（对比页同样支持）。
+
+**English**
+
+Run these from the repository root. The data root defaults to `./data` (`/data` in the
+container); `${QORA_DATA_DIR:-./data}` works for both. Replace `20261127` with your day.
+
+1. **akshare empty response / fetch failure** — Symptom: `FAIL` or `empty` and no new day
+   file. Check: `python3 scripts/etf_iv_fetch.py 20261127 20261127; cat "${QORA_DATA_DIR:-./data}/logs/last_status.json"`.
+   Fix: retry that single day after a short wait, then re-run `python3 scripts/merge_iv.py`;
+   `step` / `error` in `last_status.json` show where it broke.
+2. **Truncated parquet / merge failure** — Symptom: `merge_iv.py` read or checksum error, or
+   a day missing from the merged table. Check:
+   `python3 -c "import pyarrow.parquet as pq; pq.read_metadata('${QORA_DATA_DIR:-./data}/etf_option_iv/iv_20261127.parquet')"; ls "${QORA_DATA_DIR:-./data}/quarantine/"`.
+   Fix: an exception means the file is corrupt; `merge_iv.py` quarantines md5-mismatched days
+   as `quarantine/iv_YYYYMMDD.checksum.parquet` (reason in the matching `.reason.txt`) and
+   dirty rows as `quarantine/iv_YYYYMMDD.dirty.parquet`. Delete the bad day file, re-fetch
+   that day, then merge again.
+3. **Wrong vendor path / blank surface page** — Symptom: blank `surface_anim.html` with 404s
+   for `vendor/echarts.min.js` or `echarts-gl.min.js`. Check:
+   `ls viz/vendor/ && python3 viz/build_surface_anim.py --inline-vendor`. Fix: `viz/vendor/`
+   must contain both js files; for a non-inlined page copy the vendor directory beside the
+   HTML (`cp -r viz/vendor "${QORA_DATA_DIR:-./data}/dashboard/vendor"`), or build with
+   `--inline-vendor` for a single self-contained file (the compare page supports it too).
 
 ## English
 
