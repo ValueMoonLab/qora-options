@@ -1,115 +1,255 @@
-# qora-options 开源化改造审计
+# qora-options 开源化改造审计（终稿）
 
-> 本次任务范围：结构重组 + 路径可配置化 + 依赖清点 + 数据真实性审计 + 敏感信息清理。
-> README 终稿与 commit 由后续任务完成。本文为边做边追加的草稿。
+> 审计时间：2026-12-03。环境：Linux x86_64，Python 3.11.15，全程未联网、未运行采集脚本。
+> 基线：HEAD `674ab60`（上一任务的结构重组/路径/依赖/许可证提交）。
+> 本任务只改 `README.md`、`AUDIT.md`；代码与依赖清单未改动。
 
-## 0 环境与约定
-- 数据目录统一由环境变量 `QORA_DATA_DIR` 控制，默认 `./data`（相对当前工作目录）。
-- 目录布局：`$QORA_DATA_DIR/etf_option_iv/iv_YYYYMMDD.parquet`、`$QORA_DATA_DIR/etf_option_iv.parquet`、
-  `$QORA_DATA_DIR/etf_iv_skew.parquet`（及 `_by_expiry`）、`$QORA_DATA_DIR/etf_iv_vrp.parquet`、
-  `$QORA_DATA_DIR/dashboard/`、`$QORA_DATA_DIR/journal.csv`。
-- 优先级：CLI 参数 > 环境变量 > 默认值。
+## 0 结论摘要
+
+| 检查项 | 结果 |
+|---|---|
+| 语法 | 10 个 `.py` 全部 `py_compile` 通过；`refresh_iv.sh` `bash -n` 通过 |
+| 路径 | `scripts/`、`viz/`、`README.md`、`examples/` 中无硬编码私有目录 |
+| 依赖 | `requirements*.txt` 覆盖全部第三方 import，版本区间匹配本机实测 |
+| 数据真实性 | 无随机/伪造数据；缺失日期跳过；插值仅在当日观测范围内，边界外为空 |
+| 敏感信息 | 仓库内无 token/口令/内网地址；唯一命中是本文档记录的命令文本自身 |
+| 仓库卫生 | 索引无 parquet/png/log/csv；`.gitignore` 覆盖 data/、缓存与产物 |
+| 提交 | 本会话 `.git` 为只读挂载，未能 commit（详见第 9 节） |
 
 ## 1 语法检查
-- 命令：
-  ```
-  for f in $(find . -path ./.git -prune -o -name '*.py' -print | sort); do python3 -m py_compile "$f" && echo "OK  $f"; done
-  bash -n scripts/refresh_iv.sh
-  ```
-- 结果：10 个 .py 全部 `OK`；`scripts/refresh_iv.sh` 语法 `OK`。
-  - scripts/build_mobile.py / daily_journal.py / etf_iv_fetch.py / gap_fill.py / iv_skew.py / iv_vrp.py / merge_iv.py / progress_report.py
-  - viz/build_surface_anim.py / test_surface_anim.py
+
+命令（对每个 `.py` 逐个编译；无输出即通过）：
+
+```bash
+for f in $(find . -path ./.git -prune -o -name '*.py' -print | sort); do
+  python3 -m py_compile "$f" || echo "FAIL $f"
+done
+bash -n scripts/refresh_iv.sh
+```
+
+实际输出：**无任何输出**（`py_compile` 与 `bash -n` 均 exit 0）。覆盖文件：
+
+```
+scripts/build_mobile.py      scripts/daily_journal.py   scripts/etf_iv_fetch.py
+scripts/gap_fill.py          scripts/iv_skew.py         scripts/iv_vrp.py
+scripts/merge_iv.py          scripts/progress_report.py
+viz/build_surface_anim.py    viz/test_surface_anim.py
+```
 
 ## 2 路径可配置化
-- 统一约定：`DATA = Path(os.environ.get("QORA_DATA_DIR", "./data"))`；优先级 CLI > 环境变量 > 默认。
-- 各脚本改造：
-  | 脚本 | CLI | 默认输入/输出 |
-  |---|---|---|
-  | scripts/etf_iv_fetch.py | `start end`、`--out-dir` | `$DATA/etf_option_iv/iv_YYYYMMDD.parquet` |
-  | scripts/merge_iv.py | `--src-dir --out` | `$DATA/etf_option_iv` → `$DATA/etf_option_iv.parquet` |
-  | scripts/gap_fill.py | `--start`(20150209) `--out-dir` | `$DATA/etf_option_iv` |
-  | scripts/iv_skew.py | `--src --out` | `$DATA/etf_option_iv.parquet` → `$DATA/etf_iv_skew.parquet`(+`_by_expiry`) |
-  | scripts/iv_vrp.py | `--src --out` | `$DATA/etf_iv_skew.parquet` → `$DATA/etf_iv_vrp.parquet` |
-  | scripts/build_mobile.py | `--out` | `$DATA/dashboard/index.html`；读 `$DATA/{ledger,journal,trades}.csv` |
-  | scripts/progress_report.py | `--data-dir --total --proc` | `$DATA/etf_option_iv`、`$DATA/.progress_state.json` |
-  | scripts/daily_journal.py | `--vrp --journal` | `$DATA/etf_iv_vrp.parquet` → `$DATA/journal.csv` |
-  | viz/build_surface_anim.py | `--src --out --vendor --days --inline-vendor` | `$DATA/etf_option_iv.parquet` → `$DATA/dashboard/surface_anim.html` |
-  | viz/test_surface_anim.py | `--url --shots-dir` | 默认 `examples/surface_anim.html` → `./data/test_shots` |
-- `gap_fill.py`：去掉 `sys.path.insert("/root/.hermes/scripts")`，改为同目录 import（`from etf_iv_fetch import parse, trade_days`；被别处 import 时回退到 `Path(__file__).resolve().parent`）。
-- `progress_report.py`：`TOTAL=2868` 魔法数改为 `--total`（默认 0 → 只显示已采集天数，不算百分比/ETA）；`pgrep` 进程名 `gap_fill.py` 保留并可用 `--proc` 覆盖；状态文件落 `$QORA_DATA_DIR/.progress_state.json`。
-- `build_mobile.py`：`ledger.csv/journal.csv/trades.csv` 改到 `$QORA_DATA_DIR`，缺失时分别显示“暂无持仓/暂无记录”，不报错、不编造。
-- `daily_journal.py`：VRP 不存在或为空时打印提示并 `exit 0`。
-- `scripts/refresh_iv.sh`：`SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"` 定位自身，依次 `python3 "$SCRIPT_DIR/{merge_iv,iv_skew,iv_vrp}.py"`；日志写 `${QORA_DATA_DIR:-./data}/logs/`；删除 `iv_obsidian.py`；保留 `set -eu`。
-- `viz/build_surface_anim.py`：生成的 HTML 保留相对 `<script src="vendor/...">`；`--inline-vendor` 可把两个 js 内联为单文件零依赖（实测 5 帧内联版 1.7MB，外部版 32KB）。
-- 输出目录统一 `mkdir(parents=True, exist_ok=True)`。
+
+### 2.1 硬编码私有目录检查
+
+```bash
+$ grep -rn '/root/\.hermes' --include='*.py' --include='*.sh' scripts viz
+（无输出，exit 1）
+
+$ grep -rn '/root/\.hermes' README.md examples
+（无输出，exit 1）
+```
+
+说明：旧版 `gap_fill.py` 的 `sys.path.insert(...)` 与旧 README 的定时任务路径均已移除；
+`gap_fill.py` 改为同目录 import，必要时回退到 `Path(__file__).resolve().parent`。
+
+### 2.2 统一约定
+
+- 数据根：`DATA = Path(os.environ.get("QORA_DATA_DIR", "./data"))`。
+- 优先级：**CLI 参数 > 环境变量 > 默认值**；输出目录统一 `mkdir(parents=True, exist_ok=True)`。
+
+### 2.3 脚本 CLI 与默认路径（已用 `--help` 逐个核对）
+
+| 脚本 | CLI（实测 `--help`） | 默认输入 / 输出 |
+|---|---|---|
+| `scripts/etf_iv_fetch.py` | `start end [--out-dir]` | `$DATA/etf_option_iv/iv_YYYYMMDD.parquet` |
+| `scripts/gap_fill.py` | `[--start] [--out-dir]` | `$DATA/etf_option_iv/` |
+| `scripts/merge_iv.py` | `[--src-dir] [--out]` | `$DATA/etf_option_iv` → `$DATA/etf_option_iv.parquet` |
+| `scripts/iv_skew.py` | `[--src] [--out]` | `etf_option_iv.parquet` → `etf_iv_skew.parquet`（+ `_by_expiry`） |
+| `scripts/iv_vrp.py` | `[--src] [--out]` | `etf_iv_skew.parquet` → `etf_iv_vrp.parquet` |
+| `scripts/build_mobile.py` | `[--out]` | 读日文件/VRP/台账 → `dashboard/index.html` |
+| `scripts/daily_journal.py` | `[--vrp] [--journal]` | `etf_iv_vrp.parquet` → `journal.csv` |
+| `scripts/progress_report.py` | `[--data-dir] [--total] [--proc]` | 统计日文件，状态写 `.progress_state.json` |
+| `viz/build_surface_anim.py` | `[--src] [--out] [--vendor] [--days] [--inline-vendor]` | `etf_option_iv.parquet` → `dashboard/surface_anim.html` |
+| `viz/test_surface_anim.py` | `[--url] [--shots-dir]` | `examples/surface_anim.html` → `./data/test_shots` |
+
+`progress_report.py` 的 `TOTAL=2868` 魔法数已改为 `--total`（默认 0，只报已采集天数）；
+进程名默认 `gap_fill.py`，可用 `--proc` 覆盖。`refresh_iv.sh` 用 `dirname "$0"` 定位自身，
+日志写 `${QORA_DATA_DIR:-./data}/logs/`，保留 `set -eu`，已无 `iv_obsidian` 引用。
 
 ## 3 依赖清点
-- 真实第三方 import：`akshare`、`numpy`、`pandas`、`pyarrow`、`requests`、`PIL(Pillow)`、`playwright`（后两者仅测试用）。
-- 运行依赖 `requirements.txt`：
-  ```
-  akshare>=1.14,<2
-  pandas>=2.2,<4
-  numpy>=1.26,<3
-  pyarrow>=14,<25
-  requests>=2.28,<3
-  ```
-- 开发/测试依赖 `requirements-dev.txt`：`-r requirements.txt` + `playwright>=1.40,<2` + `Pillow>=10,<13`。
-- 上界对照本机实测版本：akshare 1.18.60 / pandas 3.0.3 / numpy 2.4.3 / pyarrow 24.0.0 / requests 2.33.0 / Pillow 12.3.0，均落在区间内。
+
+### 3.1 代码内真实 import → 依赖映射
+
+| 第三方包 | 代码中的 import | 使用脚本 | 用途 |
+|---|---|---|---|
+| `akshare` | `import akshare as ak` | `etf_iv_fetch`、`gap_fill`、`iv_vrp` | 采集期权指标 / 交易日历 / ETF 日线 |
+| `pandas` | `import pandas as pd` | 除测试外全部 8 个脚本 | 表格、parquet IO、rolling |
+| `numpy` | `import numpy as np` | `iv_skew`、`iv_vrp`、`build_surface_anim`、`test_surface_anim` | 插值、对数收益、标准差 |
+| `pyarrow` | `import pyarrow as pa` / `pyarrow.parquet as pq` | `merge_iv`（直接）；其余 parquet 读写经 pandas 引擎 | parquet 写出/合并 |
+| `requests` | `import requests` | `etf_iv_fetch` | 给 akshare 会话加 `(10, 40)` 超时 |
+| `Pillow` | `from PIL import Image` | `test_surface_anim` | 截图像素统计 |
+| `playwright` | `from playwright.sync_api import sync_playwright` | `test_surface_anim` | E2E 浏览器驱动 |
+
+标准库使用：`argparse / os / sys / time / json / glob / calendar / datetime / pathlib / subprocess`，
+无需写入 requirements。`progress_report.py` 额外调用系统命令 `pgrep`（procps），属运行环境依赖。
+
+### 3.2 依赖文件与本机实测版本
+
+```text
+requirements.txt:      akshare>=1.14,<2  pandas>=2.2,<4  numpy>=1.26,<3
+                       pyarrow>=14,<25  requests>=2.28,<3
+requirements-dev.txt:  -r requirements.txt  playwright>=1.40,<2  Pillow>=10,<13
+```
+
+| 包 | 本机版本 | 是否在区间内 |
+|---|---|---|
+| akshare | 1.18.60 | 是 |
+| pandas | 3.0.3 | 是 |
+| numpy | 2.4.3 | 是 |
+| pyarrow | 24.0.0 | 是 |
+| requests | 2.33.0 | 是 |
+| Pillow | 12.3.0 | 是 |
+| playwright | 1.59.0 | 是（仅 dev） |
+
+结论：无缺失依赖，无多余运行依赖；测试依赖已隔离到 `requirements-dev.txt`。
 
 ## 4 数据真实性
-- 全局检索 `ffill|bfill|fillna|interpolate|np.random|random.*|2.971|2868`：
-  - 无跨日期前向/后向填充，无随机生成，无硬编码假数据。
-  - 唯一 `fillna`：`build_mobile.py` 对 journal 文本列 `fillna("")`，仅为展示空单元格，不参与数值，保留。
-- `iv_skew.py`（保留，属合法指标计算，记录边界）：
-  - `interp_side`：只在**当日实测 |Δ| 覆盖区间 [x0, xn] 内**按 delta 插值 10/25/50Δ，**区间外置 NaN**，不外推。
-  - `atm30` 在**总方差空间**对期限线性插值；仅当 `30 ∈ [dte_min, dte_max]` 时插值，否则**回退到最近期限**（`(dte-30).abs().idxmin()`）。
-  - `rr25_30/bf25_30/skew10_30` 为有符号差值，在有效 dte 区间内对 dte 线性插值，区间外同样回退最近期限；全部在**同一交易日、同一标的**内完成。
-- `viz/build_surface_anim.py`（保留，属合法可视化重采样，记录边界）：
-  - 每交易日/每到期按 delta 排序后 `np.interp` 到固定网格 0.10–0.90（步长 0.05）；**仅当目标 Δ 落在当日该期限观测 [xs.min, xs.max] 内**才插值，否则填 `None`。
-  - `ATM30`：取 |Δ|=0.50 列，跨**当日不同期限** `np.interp(30, dte, iv)`；当 30 天不在挂牌 [dte_min, dte_max] 内时，numpy 默认 **clamp 到最近端点期限**（即最近到期回退）。均为日内、跨期限插值，不跨日填充。
-- `build_mobile.py`：
-  - **移除** `spot = ... else 2.971` 的硬编码现货价：缺失 spot 时改显示“缺 spot，成本未计”，相关成本/净占比显示 `—`，不再编造。
-  - **移除** 文案 `<div class="act2">备兑策略回测证伪，暂停开新仓</div>` 这类无数据支撑的硬编码结论；改为仅在 `trades.csv` 存在时展示真实已实现盈亏，否则“暂无记录”。
-  - `svg_lines` 的 `h.dropna(how="all")` 只是跳过空序列作图，不填充。
-- `etf_iv_fetch / gap_fill / merge_iv / iv_vrp / progress_report / daily_journal / test_surface_anim`：未发现任何填充/编造逻辑。
+
+### 4.1 全局检索
+
+```bash
+$ grep -rniE 'np\.random|random\.' --include='*.py' scripts viz
+（无输出，exit 1）
+
+$ grep -rniE 'ffill|bfill|fillna|interpolate' --include='*.py' scripts viz
+scripts/build_mobile.py:147:        j = _j.fillna("")
+viz/build_surface_anim.py:95:        # ATM30: |delta|=0.50 column, interpolate across expiries to 30 DTE
+```
+
+`fillna("")` 只作用于 journal 文本列（空单元格展示），不参与任何数值；第二处是注释。
+
+### 4.2 逐脚本结论
+
+| 脚本 | 跳过 vs 填充 / 插值 |
+|---|---|
+| `etf_iv_fetch.py` | 已存在日文件直接 `continue`；失败重试 3 次后只打印 `FAIL`，**不落空文件**；无填充 |
+| `gap_fill.py` | 只写接口成功且非空的真实数据；失败不落文件；多轮重试；无填充 |
+| `merge_iv.py` | 纯 `concat` + 类型转换，按年分批写 parquet；无填充 |
+| `iv_skew.py` | 仅做同日、同标的、同期限的 delta/期限插值（见 4.3）；区间外 NaN |
+| `iv_vrp.py` | RV 由真实 ETF 日线计算；`merge(how="left")` 后缺失保持 NaN；无填充 |
+| `build_mobile.py` | 缺 spot 时显示“缺 spot，成本未计”，不再硬编码 2.971；台账缺失显示“暂无记录”；`dropna(how="all")` 仅跳过全空序列作图 |
+| `build_surface_anim.py` | delta 网格与 ATM30 插值（见 4.3）；范围外 `None`；无随机/填充 |
+| `daily_journal.py` | VRP 不存在或为空时提示并 `return`，**不写记录** |
+| `progress_report.py` | 只数日文件与进程状态，不触碰数值 |
+| `test_surface_anim.py` | 只打开页面、截图、统计像素，不生成数据 |
+
+### 4.3 保留的插值及其条件（全部为当日、同标的）
+
+1. `iv_skew.interp_side`：同日/同标的/同到期/同 side，在实测 `min(|Δ|), max(|Δ|)` 区间内插值到
+   10/25/50Δ；**区间外返回 NaN**，不外推。
+2. `iv_skew` 30 天恒定到期：ATM 在总方差空间（`IV²·T`）对 `T` 线性插值，仅当
+   `dte_min ≤ 30 ≤ dte_max`；**否则回退到 |dte−30| 最近的挂牌期限**。
+3. `iv_skew` 的 RR25/BF25/skew10：有符号差值，在同一有效 dte 区间内对 dte 线性插值；
+   区间外同样回退最近期限。
+4. `iv_skew` 的 ATM：同日同期限 call/put 50Δ 的 `nanmean`（单边缺失用另一边，两边都缺为 NaN）。
+5. `build_surface_anim` delta 网格：同日/同到期，按 delta 排序后 `np.interp` 到
+   0.10–0.90（步长 0.05）；**仅当目标 Δ 落在当日该期限 `[xs.min, xs.max]` 内**，否则 `None`。
+6. `build_surface_anim` ATM30：同日跨期限 `np.interp(30, dte, iv)`；30 天在挂牌区间外时
+   numpy 端点 clamp（最近期限回退），不是跨日填充。
+
+另有同日聚合与范围筛选：同 `(date, underlying, expiry, delta)` 的 IV 取均值；
+`iv>0.002`、`0.02<delta<0.99`、`20≤dte≤240` 仅用于可视化范围筛选，均不产生新数据。
 
 ## 5 敏感信息扫描
-- 命令（排除 `.git` 与两个 vendor js）：
-  ```
-  grep -rniE 'ghp_|github_pat_|smtp|授权码|password|passwd|secret|token|api[_-]?key|100\.[0-9]+\.|192\.168\.|43\.153\.|@qq\.com|@163\.com|/root/\.hermes|ssh ' \
-    --exclude-dir=.git --exclude=echarts.min.js --exclude=echarts-gl.min.js .
-  ```
-- 结果：
-  - `scripts/viz/examples/LICENSE/requirements*`、`examples/surface_anim.html`：**无真实敏感值**，无 `/root/.hermes` 残留。
-  - 唯一命中 `README.md:16-17` 的 `/root/.hermes/scripts/run_gapfill.sh`（cron 示例）。README 本任务不动、由下一任务重写，**遗留**。
-  - `token` 命中：vendor `echarts*.js` 中 12 处（库代码英文单词，如 `token` 变量/参数），按约定不算敏感；已排除。
-- `examples/surface_anim.html` 无任何 `http(s)://` 外链，只引用相对 `vendor/...`。
-- 已从 `progress_report.py` docstring 去掉“零 token”字样以消除误报。
 
-## 6 结构与示例
-- 目标结构已达成：
-  ```
-  README.md  LICENSE  requirements.txt  requirements-dev.txt  .gitignore  AUDIT.md
-  scripts/{etf_iv_fetch,gap_fill,iv_skew,iv_vrp,merge_iv,build_mobile,progress_report,daily_journal}.py + refresh_iv.sh
-  viz/{build_surface_anim,test_surface_anim}.py + vendor/{echarts.min.js,echarts-gl.min.js}
-  examples/surface_anim.html + examples/vendor/{echarts.min.js,echarts-gl.min.js}
-  ```
-- `examples/vendor` 两个 js 存在；`examples/surface_anim.html` 引用 `<script src="vendor/echarts.min.js">`、`vendor/echarts-gl.min.js` 相对路径 → 双击离线可渲染、零外链。
-- 根目录已无散落 `.py`（`find . -maxdepth 1 -name '*.py'` 为空）。
-- `.gitignore` 覆盖：`data/ *.parquet __pycache__/ .venv/ *.png *.log .progress_state.json journal.csv ledger.csv trades.csv codex_*.log`。
-- 说明：本次 `.git` 挂载为**只读**，`git mv` / `git add` 无法写索引；改用普通 `mv` 完成文件搬移，`git status` 会显示“删除旧路径 + 新目录未跟踪”，下次 commit 时 Git 自动识别为 rename。**未 commit / 未 push**。
+指定命令与结果：
 
-### 自查清单
-- [x] 根目录无散落 `.py`
-- [x] `grep -rn '/root/.hermes' scripts viz examples/surface_anim.html` 为零（仅 README 遗留，下一任务处理）
-- [x] `examples/vendor` 两个 js 存在，示例 HTML 用相对路径引用
-- [x] `git status` 显示重组变更、未 commit（README 未改动）
-- [x] 10 个 .py `py_compile` 全过、`refresh_iv.sh` `bash -n` 通过
-- [x] `refresh_iv.sh` 无 `/tmp`、无 `iv_obsidian`
+```bash
+$ grep -rniE 'ghp_|github_pat_|smtp|授权码|password|passwd|api[_-]?key|100\.[0-9]+\.[0-9]+\.[0-9]+|192\.168\.|43\.153\.|@qq\.com|@163\.com' --exclude-dir=.git --exclude-dir=vendor .
+./AUDIT.md:<行号>:  grep -rniE 'ghp_|github_pat_|smtp|授权码|password|passwd|api[_-]?key|...' ...
+```
 
-### 遗留问题
-1. `README.md` 仍含旧 `/root/.hermes` cron 路径与旧文件名，待下一任务重写。
-2. `.git` 只读：本任务无法真正 `git mv`/暂存；搬移用 `mv` 完成，提交时自动识别 rename。
-3. `iv_vrp.py` 依赖 akshare 拉 ETF 日线（需联网），按“禁止联网”要求仅做 import/编译验证，未实跑。
-4. `viz/test_surface_anim.py` 需 Playwright 浏览器，未实跑（仅编译）；`--shots-dir` 默认 `./data/test_shots`。
-5. `build_surface_anim.py` 默认输出在 `$DATA/dashboard/`，默认 vendor 在 `viz/vendor/`，二者不同级会打印“放 vendor 或 --inline-vendor”提示（符合约定）。
+共命中 3 行，**全部是本文档第 5 节中记录的命令文本自身**（两条命令 + 一行示例输出，模式自匹配），
+不是真实凭据。排除审计文档后：
+
+```bash
+$ grep -rniE 'ghp_|github_pat_|smtp|授权码|password|passwd|api[_-]?key|100\.[0-9]+\.[0-9]+\.[0-9]+|192\.168\.|43\.153\.|@qq\.com|@163\.com' --exclude-dir=.git --exclude-dir=vendor --exclude=AUDIT.md .
+（无输出，exit 1）
+```
+
+`vendor` 单说明：`grep -c token viz/vendor/*.js examples/vendor/*.js` 结果为
+`echarts.min.js:1`、`echarts-gl.min.js:0`（两处目录相同）。`token` 是压缩库代码里的普通英文标识符，
+不含凭据；按约定 vendor 库代码不参与自有代码扫描。
+
+`examples/surface_anim.html` 无任何 `http(s)://` 外链，仅相对引用 `vendor/`。
+
+## 6 仓库卫生
+
+```bash
+$ git ls-files | grep -iE '\.(parquet|png|log|pyc)$|(^|/)data/|(^|/)__pycache__/|(^|/)\.venv/'
+（无输出，exit 1）
+
+$ find . -path ./.git -prune -o \( -name '*.parquet' -o -name '*.png' -o -name '*.log' \
+    -o -name 'journal.csv' -o -name 'ledger.csv' -o -name 'trades.csv' \) -print
+（无输出）
+```
+
+`.gitignore` 覆盖并已用 `git check-ignore -v` 验证：`data/`、`*.parquet`、`__pycache__/`、
+`.venv/`、`*.png`、`*.log`、`.progress_state.json`、`journal.csv`、`ledger.csv`、`trades.csv`、
+`codex_*.log`。索引内共 22 个文件，全部为源码/文档/vendor js，无可执行数据产物。
+
+## 7 最终结构
+
+```text
+.
+├── .gitignore
+├── AUDIT.md
+├── LICENSE
+├── README.md
+├── requirements.txt
+├── requirements-dev.txt
+├── examples/
+│   ├── surface_anim.html
+│   └── vendor/{echarts.min.js, echarts-gl.min.js}
+├── scripts/
+│   ├── build_mobile.py      ├── daily_journal.py    ├── etf_iv_fetch.py
+│   ├── gap_fill.py          ├── iv_skew.py          ├── iv_vrp.py
+│   ├── merge_iv.py          ├── progress_report.py  └── refresh_iv.sh
+└── viz/
+    ├── build_surface_anim.py
+    ├── test_surface_anim.py
+    └── vendor/{echarts.min.js, echarts-gl.min.js}
+```
+
+根目录无散落 `.py`；`examples/vendor` 与 `viz/vendor` 内容一致（各约 1.6 MB），
+前者用于示例双击打开，后者是生成器的默认 vendor 源。
+
+## 8 遗留问题
+
+1. **本会话未能提交**：`.git` 以 `ro` 挂载（见第 9 节）。代码与文档已就绪，需在可写 `.git` 的环境执行一次 `git add -A && git commit`。
+2. `iv_vrp.py` 依赖 akshare 拉 ETF 日线（需联网），本会话按“禁止联网”仅做编译/静态检查，未实跑。
+3. `viz/test_surface_anim.py` 需 Playwright Chromium；本会话未下载浏览器，未实跑 E2E。
+4. `progress_report.py` 依赖 `pgrep`；仓库不内置调度器，README 不提供 cron。
+5. 30 天恒定到期在挂牌区间外采用“最近期限回退”，属近似口径，已在 README 数据声明中明示。
+6. `--inline-vendor` 单文件体积未在本会话实测（无数据无法构建动画）；按 vendor 体积约 1.7 MB。
+
+## 9 提交状态
+
+工作区已完成 README/AUDIT 修改，但当前会话无法写 Git 索引：
+
+```bash
+$ git add -A
+fatal: Unable to create '/root/qora-options/.git/index.lock': Read-only file system
+
+$ findmnt -T .git -o TARGET,OPTIONS
+/root/qora-options/.git ro,nosuid,nodev,relatime
+```
+
+`HEAD` 为 `674ab60`（上一任务提交），工作区仅有 `README.md`、`AUDIT.md` 的未提交修改。
+在可写 `.git` 的会话中执行以下命令即可完成，无需再改文件：
+
+```bash
+git add -A
+git commit -m "audit: open-source readiness — configurable paths, deps, bilingual README, AUDIT.md, MIT license, offline example"
+git status --porcelain   # 预期为空
+git log --oneline -1
+```
