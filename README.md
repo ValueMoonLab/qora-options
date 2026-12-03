@@ -101,7 +101,29 @@ python3 viz/build_surface_anim.py --inline-vendor
 ```
 
 可用参数：`--src`（合并后 parquet）、`--out`（输出 HTML）、`--vendor`（vendor 目录）、
-`--days N`（回放交易日数，默认 60）、`--inline-vendor`。
+`--days N`（回放交易日数，默认 60）、`--inline-vendor`、`--snapshot`。
+
+#### 同日双标的对比 + 截面快照
+
+```bash
+# 同一天两个标的的曲面 + ΔIV 色差曲面（默认写 dashboard/compare.html）
+python3 viz/build_compare.py --day 20261130 --a 510050 --b 510300
+python3 viz/build_compare.py --day 20261130 --a 510050 --b 510300 --inline-vendor
+```
+
+`build_compare.py` 与动画页共享 `viz/surface_grid.py` 的网格/插值逻辑。ΔIV = A − B
+只在两标的同一 (DTE, Δ) 网格点都有观测时计算，缺失处留空（绝不按 0 处理）。构建时会把
+`vendor/` 复制到输出 HTML 同级，保证 `vendor/` 相对路径从 `dashboard/` 可解析。
+
+```bash
+# 动画页指定日期/标的截图（Playwright，移动端 390x844 @2x）
+python3 viz/build_surface_anim.py --snapshot 20261130,510050
+```
+
+截图写入 `$QORA_DATA_DIR/snapshots/snapshot_<day>_<标的>.png`。页面同时支持深链
+`surface_anim.html#day=2026-11-30&u=510050`（加载即定位该帧该标的并暂停）。需要 dev 依赖
+`pip install -r requirements-dev.txt` 以及 `python3 -m playwright install chromium`；
+浏览器缺失时会给出中文提示并以非 0 退出，不会抛裸 traceback。
 
 ## 可选进阶
 
@@ -194,7 +216,9 @@ qora report                    # 调 scripts/integrity_report.py
 | `scripts/build_mobile.py` | `--out` | 读日文件 + VRP + 台账，写 `dashboard/index.html` |
 | `scripts/daily_journal.py` | `--vrp`、`--journal` | `etf_iv_vrp.parquet` -> `journal.csv` |
 | `scripts/progress_report.py` | `--data-dir`、`--total`、`--proc` | 统计日文件数量，状态写 `.progress_state.json` |
-| `viz/build_surface_anim.py` | `--src`、`--out`、`--vendor`、`--days`、`--inline-vendor` | `etf_option_iv.parquet` -> `dashboard/surface_anim.html` |
+| `viz/build_surface_anim.py` | `--src`、`--out`、`--vendor`、`--days`、`--inline-vendor`、`--snapshot` | `etf_option_iv.parquet` -> `dashboard/surface_anim.html` |
+| `viz/build_compare.py` | `--day`、`--a`、`--b`、`--src`、`--out`、`--vendor`、`--inline-vendor`、`--snapshot` | 同日双标的曲面 + ΔIV -> `dashboard/compare.html` |
+| `viz/surface_grid.py` | —（共享模块） | 17 点 Δ 网格 / DTE / 线性插值纯函数 |
 | `viz/test_surface_anim.py` | `--url`、`--shots-dir` | `examples/surface_anim.html` -> `./data/test_shots` |
 
 目录布局（`$QORA_DATA_DIR` 默认 `./data`）：
@@ -214,6 +238,7 @@ qora report                    # 调 scripts/integrity_report.py
 | `signals.csv` | `signals.py` 追加的信号日志（非交易指令） |
 | `dashboard/index.html` | 移动端看板 |
 | `dashboard/surface_anim.html` | 3D 曲面动画 |
+| `dashboard/compare.html` | 同日双标的曲面对比 + ΔIV 色差 |
 | `dashboard/vendor/` | 动画页面依赖的本地 js（用 `--inline-vendor` 时不需要） |
 | `journal.csv` | `daily_journal.py` 追加的决策日志 |
 | `ledger.csv` / `trades.csv` | 可选：`build_mobile.py` 读取的台账；缺失则显示“暂无记录” |

@@ -7,13 +7,22 @@
 HTML 内 <script src="vendor/..."> 为相对路径。--inline-vendor 可把两个 js 内联成单文件。
 """
 import argparse
-import calendar
 import json
 import os
+import shutil
+import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+_HERE = Path(__file__).resolve().parent
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
+
+from surface_grid import (NAMES, DELTAS, prepare_calls, grid_rows,
+                          atm30_from_rows)
+from snapshot_util import add_snapshot_argument, parse_snapshot_arg, capture_snapshot
 
 DATA = Path(os.environ.get("QORA_DATA_DIR", "./data"))
 DEFAULT_SRC = DATA / "etf_option_iv.parquet"
@@ -27,6 +36,7 @@ _ap.add_argument("--vendor", default=str(Path(__file__).resolve().parent / "vend
 _ap.add_argument("--days", type=int, default=60, help="回放交易日数（默认 60）")
 _ap.add_argument("--inline-vendor", action="store_true",
                  help="把 vendor 内联进 HTML，生成单文件零依赖")
+add_snapshot_argument(_ap)
 args = _ap.parse_args()
 
 SRC, OUT, VENDOR = Path(args.src), Path(args.out), Path(args.vendor)
@@ -57,26 +67,7 @@ if "qc_flag" in df.columns:
             if ds in window:
                 qc_counts.setdefault(ds, {})[str(qu)] = int(qn)
 
-NAMES = {'510050': '上证50ETF', '510300': '沪深300ETF', '510500': '中证500ETF',
-         '588000': '科创50ETF', '588080': '科创板50ETF'}
-DELTAS = [round(float(x), 2) for x in np.arange(0.10, 0.9001, 0.05)]  # 17 pts
-ATM_IDX = DELTAS.index(0.5)
-
-def fourth_wed(y, m):
-    weds = [d for d in calendar.Calendar().itermonthdates(y, m)
-            if d.month == m and d.weekday() == 2]
-    return weds[3]
-
-EXP_CACHE = {}
-def dte_of(expiry, day):
-    key = (2000 + int(expiry[:2]), int(expiry[2:]))
-    if key not in EXP_CACHE:
-        EXP_CACHE[key] = fourth_wed(*key)
-    return (EXP_CACHE[key] - day).days
-
-sub = df[df.date.isin(dates) & (df.cp == 'call')].copy()
-sub = sub[(sub.iv > 0.002) & (sub.delta > 0.02) & (sub.delta < 0.99)]
-sub = sub.groupby(['date', 'underlying', 'expiry', 'delta'], as_index=False)['iv'].mean()
+sub = prepare_calls(df, dates)
 
 frames, atm = [], {u: [] for u in NAMES}
 zmin = {u: 1e9 for u in NAMES}; zmax = {u: -1e9 for u in NAMES}
@@ -87,23 +78,7 @@ for day_ts in dates:
     frame = {'date': str(day), 'series': {}}
     for u in NAMES:
         s = sub[(sub.date == day_ts) & (sub.underlying == u)]
-        rows = []
-        for e in sorted(s.expiry.unique()):
-            dte = dte_of(e, day)
-            if not (20 <= dte <= 240):
-                continue
-            q = s[s.expiry == e].sort_values('delta')
-            xs, ys = q.delta.values, q.iv.values
-            if len(xs) < 2:
-                continue
-            vals = []
-            for t in DELTAS:
-                if xs.min() - 1e-6 <= t <= xs.max() + 1e-6:
-                    vals.append(round(float(np.interp(t, xs, ys)) * 100, 2))
-                else:
-                    vals.append(None)
-            rows.append({'dte': dte, 'expiry': e, 'iv': vals})
-        rows.sort(key=lambda r: r['dte'])
+        rows = grid_rows(s, day)
         frame['series'][u] = {'rows': rows}
         rowcounts.append(len(rows))
         for r in rows:
@@ -115,13 +90,7 @@ for day_ts in dates:
                     zmin[u] = min(zmin[u], v); zmax[u] = max(zmax[u], v)
         # ATM30: |delta|=0.50 column, interpolate across expiries to 30 DTE
         # (clamped to nearest expiry when 30d is outside the listed coverage)
-        pair = [(r['dte'], r['iv'][ATM_IDX]) for r in rows if r['iv'][ATM_IDX] is not None]
-        if len(pair) >= 1:
-            px, py = zip(*pair)
-            a = float(np.interp(30, px, py))
-        else:
-            a = None
-        atm[u].append(round(a, 2) if a is not None else None)
+        atm[u].append(atm30_from_rows(rows))
     frames.append(frame)
 
 dte_lo, dte_hi = min(global_dte), max(global_dte)
@@ -299,6 +268,22 @@ window.__frameIdx = 0;
 window.__frameDate = DATA.dates[0];
 window.__playing = true;
 window.__ticks = 0;
+
+/* Optional deep-link: file://...surface_anim.html#day=2026-12-02&u=510050
+   opens that frame/underlying and pauses. No hash => original autoplay. */
+function parseHash(){
+  var out = {};
+  var h = (window.location.hash || '').replace(/^#/, '');
+  if(!h) return out;
+  h.split('&').forEach(function(kv){
+    if(!kv) return;
+    var i = kv.indexOf('=');
+    var k = i >= 0 ? kv.slice(0, i) : kv;
+    var v = i >= 0 ? kv.slice(i + 1) : '';
+    try{ out[decodeURIComponent(k)] = decodeURIComponent(v); }catch(e){ out[k] = v; }
+  });
+  return out;
+}
 
 function qcCount(day, u){
   var m = DATA.qcCounts || {}, row = m[day];
@@ -543,8 +528,16 @@ document.getElementById('legMin').textContent = DATA.zrange[CUR][0].toFixed(0) +
 document.getElementById('legMax').textContent = DATA.zrange[CUR][1].toFixed(0) + '%';
 init3d();
 if(window.echarts) cline = echarts.init(document.getElementById('line'), null, {renderer:'canvas'});
-pick('510050');
-setPlaying(true);
+var HASH = parseHash();
+var startU = (HASH.u && DATA.names[HASH.u]) ? HASH.u : '510050';
+pick(startU);
+if(HASH.day){
+  var hi = DATA.dates.indexOf(HASH.day);
+  if(hi >= 0) setFrame(hi);
+}
+setPlaying(!(HASH.u || HASH.day));
+window.__snapshotDay = HASH.day || null;
+window.__snapshotU = (HASH.u && DATA.names[HASH.u]) ? HASH.u : null;
 window.__ready = true;
 window.addEventListener('resize', function(){
   setTimeout(function(){ if(c3d) c3d.resize(); if(cline) cline.resize(); }, 60);
@@ -566,6 +559,22 @@ def _script_tags():
     return ('<script src="vendor/echarts.min.js"></script>\n'
             '<script src="vendor/echarts-gl.min.js"></script>')
 
+def _ensure_vendor_beside_out():
+    """Copy vendor js next to OUT so the relative src resolves for snapshots."""
+    if args.inline_vendor:
+        return
+    target = OUT.parent / "vendor"
+    if target.resolve() == VENDOR.resolve():
+        return
+    target.mkdir(parents=True, exist_ok=True)
+    for name in ("echarts.min.js", "echarts-gl.min.js"):
+        src = VENDOR / name
+        if not src.exists():
+            raise SystemExit(f"缺少 vendor 文件 {src}（或加 --inline-vendor）")
+        dst = target / name
+        if not dst.exists() or dst.stat().st_size != src.stat().st_size:
+            shutil.copy2(src, dst)
+
 _external = ('<script src="vendor/echarts.min.js"></script>\n'
              '<script src="vendor/echarts-gl.min.js"></script>')
 html = HTML.replace('__DATA__', data_js)
@@ -585,3 +594,24 @@ print('dte axis', dte_lo, dte_hi)
 for u in NAMES:
     av = [x for x in atm[u] if x is not None]
     print(' ', u, 'z', zr[u], 'atm30 n', len(av), round(min(av),2), round(max(av),2))
+
+if args.snapshot:
+    try:
+        snap_day, snap_u = parse_snapshot_arg(args.snapshot)
+    except ValueError as exc:
+        raise SystemExit(str(exc))
+    snap_label = f"{snap_day[:4]}-{snap_day[4:6]}-{snap_day[6:]}"
+    if snap_label not in date_labels:
+        raise SystemExit(
+            f"快照日期 {snap_day} 不在当前回放窗口（{date_labels[0]}..{date_labels[-1]}）；"
+            f"请加大 --days 或换日期")
+    if snap_u not in NAMES:
+        raise SystemExit(f"未知标的 {snap_u}；可选: {', '.join(NAMES)}")
+    snap_frame = frames[date_labels.index(snap_label)]
+    if not snap_frame["series"].get(snap_u, {}).get("rows"):
+        raise SystemExit(f"{snap_day} 标的 {snap_u} 无有效曲面数据，无法截图")
+    snap_png = DATA / "snapshots" / f"snapshot_{snap_day}_{snap_u}.png"
+    _ensure_vendor_beside_out()
+    snap_url = OUT.resolve().as_uri() + f"#day={snap_label}&u={snap_u}"
+    capture_snapshot(snap_url, snap_png, viewport=(390, 844), device_scale_factor=2)
+    print("wrote", snap_png)
