@@ -138,6 +138,43 @@ python3 viz/test_surface_anim.py
 `test_surface_anim.py` 默认打开仓库内 `examples/surface_anim.html`，截图写到
 `./data/test_shots`；可用 `--url` / `--shots-dir` 覆盖。
 
+### 统一 CLI（可选）
+
+不想记一堆脚本参数时，可以用 `scripts/qora.py`（纯 stdlib，逐个路由到上面的脚本；
+不新增依赖、不改变直接调脚本的用法）：
+
+```bash
+alias qora='python3 /path/to/qora-options/scripts/qora.py'
+
+qora fetch 20250101 20251231   # 调 scripts/etf_iv_fetch.py（省略日期=今天）
+qora merge                     # 调 scripts/merge_iv.py
+qora surface --days 60         # 调 viz/build_surface_anim.py
+qora analyze --days 60         # moneyness -> iv_skew -> skew_metrics -> iv_vrp -> signals
+qora status --history 10       # 读 $QORA_DATA_DIR/logs/last_status.json
+qora report                    # 调 scripts/integrity_report.py
+```
+
+`qora analyze` 单步失败只打印警告并继续，最终有失败则 exit 1；`qora status`
+在状态文件不存在时提示先跑 `bash scripts/run_daily.sh` 并 exit 1。
+
+### 每日流水线步骤开关
+
+`scripts/run_daily.sh` 固定执行 fetch -> merge -> check，之后是分析链
+（moneyness -> iv_skew -> skew_metrics -> iv_vrp -> signals），最后 integrity。
+分析链每步可用环境变量关闭（`0` / `false` / `off`；默认开）：
+
+| 环境变量 | 步骤 |
+|---|---|
+| `QORA_STEP_MONEYNESS` | `scripts/moneyness.py` |
+| `QORA_STEP_SKEW` | `scripts/iv_skew.py` + `scripts/skew_metrics.py` |
+| `QORA_STEP_VRP` | `scripts/iv_vrp.py` |
+| `QORA_STEP_SIGNALS` | `scripts/signals.py` |
+| `QORA_STEP_INTEGRITY` | `scripts/integrity_report.py` |
+| `QORA_ANALYZE_DAYS` | 分析链 `--days`（默认 60） |
+
+分析链与 integrity 失败只写 `logs/last_status.json` / `logs/daily_history.jsonl`
+和告警，不改变最终 exit code；fetch/merge/check 失败仍 exit 1。
+
 ## 配置
 
 所有路径都可通过环境变量 `QORA_DATA_DIR` 重定向（默认 `./data`，相对当前工作目录）。
@@ -210,6 +247,21 @@ python3 -m venv .venv && source .venv/bin/activate && pip install -r requirement
 python3 scripts/etf_iv_fetch.py 20250101 20251231 && python3 scripts/merge_iv.py
 python3 viz/build_surface_anim.py   # -> ./data/dashboard/surface_anim.html
 ```
+
+Optional CLI (stdlib only, routes to the scripts above):
+
+```bash
+alias qora='python3 /path/to/qora-options/scripts/qora.py'
+qora fetch 20250101 20251231 && qora merge
+qora analyze --days 60 && qora status --history 10
+```
+
+`scripts/run_daily.sh` runs fetch -> merge -> check -> analysis chain
+(moneyness -> iv_skew -> skew_metrics -> iv_vrp -> signals) -> integrity.
+Analysis steps can be disabled with `QORA_STEP_MONEYNESS`, `QORA_STEP_SKEW`,
+`QORA_STEP_VRP`, `QORA_STEP_SIGNALS`, `QORA_STEP_INTEGRITY` (`0`/`false`/`off`);
+`QORA_ANALYZE_DAYS` sets `--days` (default 60). Analysis and integrity failures are
+recorded in `logs/` but never change the fetch/merge/check exit code.
 
 Data policy: missing trading days are skipped and never filled or synthesized; interpolation
 is limited to same-day resampling inside the observed range, with `None` / `NaN` outside.
