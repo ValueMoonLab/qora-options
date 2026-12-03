@@ -113,5 +113,16 @@ else
   echo "-- check FAILED (exit $rc)"
 fi
 
+# ---- 4) integrity（可选，失败只记状态，不影响主流程 exit code）---------
+integrity_out=$("$PY" scripts/integrity_report.py --calendar auto 2>&1)
+rc=$?
+if [ "$rc" -eq 0 ]; then
+  write_status "integrity" "true" ""
+  echo "-- integrity OK"
+else
+  write_status "integrity" "false" "integrity_report exit $rc: $integrity_out"
+  echo "-- integrity FAILED (exit $rc)，不影响主流程"
+fi
+
 echo "== run_daily $DAY done, exit=$OVERALL =="
 exit "$OVERALL"

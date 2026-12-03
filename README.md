@@ -32,6 +32,26 @@ qora-options 只做两件事：
   vendor 本地化、零外链，支持 `--inline-vendor` 生成单文件版。
 - **E2E 测试**：`viz/test_surface_anim.py` 用 Playwright 打开页面、逐帧截图并校验渲染。
 
+## 使用边界 / Scope of Use
+
+**中文**
+
+1. 本仓库是数据采集与可视化工具，不是投资顾问，也不是数据供应商。
+2. 不提供任何交易建议、择时信号、标的推荐、点位预测；此类问题一律不回复。
+3. 不接受代客理财、账户托管、收益分成；此类请求直接拒绝。
+4. 不托管、不再分发行情数据；仓库不含数据文件，使用者自行采集，并自行承担数据源条款与法规合规责任。
+5. 不做付费社群、课程、信号推送。
+6. 仅供研究与工程参考；决策及后果由决策者自行承担。
+
+**English**
+
+1. This repository is a data-collection and visualization toolkit. It is not an investment adviser, nor a data vendor.
+2. It provides no trading advice, market-timing signals, instrument recommendations, or price targets; such requests are not answered.
+3. Discretionary asset management, account custody, and profit-sharing arrangements are not accepted; such requests are declined.
+4. Market data is neither hosted nor redistributed here. The repository contains no data files; users collect data themselves and are solely responsible for data-source terms and regulatory compliance.
+5. No paid communities, courses, or signal services are offered.
+6. Provided for research and engineering reference only; decisions and their consequences rest with the decision-maker.
+
 ## 三步跑起来
 
 要求 Python 3.11+（本仓库在 3.11.15 下验证）。以下命令均在仓库根目录执行。
@@ -102,6 +122,9 @@ python3 scripts/daily_journal.py
 # 采集进度
 python3 scripts/progress_report.py            # 只显示已采集天数
 python3 scripts/progress_report.py --total N  # 设定目标交易日数后显示百分比/ETA
+
+# 数据完整性聚合报告（只含聚合统计，不含任何 IV 数值）-> $QORA_DATA_DIR/reports/（数据目录不入库）
+python3 scripts/integrity_report.py --calendar auto
 ```
 
 测试：
