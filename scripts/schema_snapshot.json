@@ -1,0 +1,16 @@
+{
+  "columns": [
+    "CONTRACT_ID",
+    "CONTRACT_SYMBOL",
+    "DELTA_VALUE",
+    "GAMMA_VALUE",
+    "IMPLC_VOLATLTY",
+    "RHO_VALUE",
+    "SECURITY_ID",
+    "THETA_VALUE",
+    "TRADE_DATE",
+    "VEGA_VALUE"
+  ],
+  "source": "live",
+  "captured": "2026-12-03"
+}

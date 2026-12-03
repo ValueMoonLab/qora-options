@@ -35,6 +35,27 @@ if not SRC.exists():
 
 df = pd.read_parquet(SRC)
 dates = sorted(df.date.unique())[-args.days:]
+date_labels = [str(pd.Timestamp(d).to_pydatetime().date()) for d in dates]
+
+# partial 日集合（数据不全）与 qc 标记行数：只对回放窗口内日期统计 qc，
+# 供 datebox 角标与 tooltip 展示。曲面/散点是插值网格，无法逐点设 opacity，
+# 因此选择「payload 带 qc 计数 + 角标/tooltip 标注」这一最小侵入且真实可见方案。
+partial_dates = []
+if "partial" in df.columns:
+    pmask = df["partial"].fillna(False).astype(bool)
+    partial_dates = sorted({str(pd.Timestamp(d).to_pydatetime().date())
+                            for d in df.loc[pmask, "date"].unique()})
+
+qc_counts = {}
+if "qc_flag" in df.columns:
+    qflag = df["qc_flag"].fillna("").astype(str).str.strip()
+    qdf = df[qflag.ne("")]
+    window = set(date_labels)
+    if len(qdf):
+        for (qday, qu), qn in qdf.groupby(["date", "underlying"], observed=True).size().items():
+            ds = str(pd.Timestamp(qday).to_pydatetime().date())
+            if ds in window:
+                qc_counts.setdefault(ds, {})[str(qu)] = int(qn)
 
 NAMES = {'510050': '上证50ETF', '510300': '沪深300ETF', '510500': '中证500ETF',
          '588000': '科创50ETF', '588080': '科创板50ETF'}
@@ -107,9 +128,12 @@ dte_lo, dte_hi = min(global_dte), max(global_dte)
 zr = {u: [float(np.floor(zmin[u]) - 1), float(np.ceil(zmax[u]) + 1)] for u in NAMES}
 
 payload = {
-    'dates': [str(pd.Timestamp(d).to_pydatetime().date()) for d in dates],
+    'dates': date_labels,
     'deltas': DELTAS, 'names': NAMES, 'zrange': zr,
     'dteAxis': [dte_lo, dte_hi], 'atm': atm, 'frames': frames,
+    'partialDates': partial_dates,
+    'qcDates': sorted(qc_counts.keys()),
+    'qcCounts': qc_counts,
 }
 data_js = json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
 
@@ -139,6 +163,8 @@ HTML = r'''<!DOCTYPE html>
   .datebox .d{font-size:22px;line-height:1;font-weight:650;font-variant-numeric:tabular-nums;
     letter-spacing:-.02em;color:#fff}
   .datebox .l{font-size:11px;color:var(--dim2);margin-top:5px}
+  .datebox .flag{font-size:10px;line-height:1.25;color:#e6a23c;margin-top:4px;font-weight:600}
+  .datebox .qc{font-size:10px;line-height:1.25;color:#d9a441;margin-top:2px}
   .pills{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin:0 0 10px}
   .pill{padding:7px 2px;border-radius:10px;border:1px solid var(--line);
     background:#161d27;color:#a9b6c7;font-weight:500;transition:.18s;cursor:pointer;
@@ -163,6 +189,8 @@ HTML = r'''<!DOCTYPE html>
   .meta{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 11px;font-size:11.5px;color:var(--dim)}
   .tag{background:#1a2230;border:1px solid var(--line);border-radius:6px;padding:3px 6px;font-variant-numeric:tabular-nums}
   .tag i{color:var(--accent);font-style:normal}
+  .tag.warn{background:rgba(230,162,60,.12);border-color:rgba(230,162,60,.4);color:#e6b25a}
+  .tag.warn i{color:#ffd28a}
   /* controls */
   .ctrl{padding:10px 12px 11px}
   .ctrl-row{display:flex;align-items:center;gap:9px}
@@ -206,6 +234,8 @@ HTML = r'''<!DOCTYPE html>
     <div class="datebox">
       <div class="d" id="dateBig">----</div>
       <div class="l" id="dateSub">--</div>
+      <div class="flag" id="dateFlag" style="display:none">该日数据不全</div>
+      <div class="qc" id="dateQc" style="display:none"></div>
     </div>
   </header>
 
@@ -269,6 +299,11 @@ window.__frameIdx = 0;
 window.__frameDate = DATA.dates[0];
 window.__playing = true;
 window.__ticks = 0;
+
+function qcCount(day, u){
+  var m = DATA.qcCounts || {}, row = m[day];
+  return (row && row[u]) ? row[u] : 0;
+}
 
 function lerpColor(a,b,t){
   function hx(h){return [parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)];}
@@ -335,7 +370,9 @@ function base3d(z){
       textStyle:{color:'#e8eef7', fontSize:12},
       formatter:function(p){
         var v = p.value;
-        return '|Δ| '+Number(v[0]).toFixed(2)+'<br>DTE '+v[1]+' 天<br>IV '+Number(v[2]).toFixed(2)+'%';
+        var nq = qcCount(DATA.dates[IDX], CUR);
+        return '|Δ| '+Number(v[0]).toFixed(2)+'<br>DTE '+v[1]+' 天<br>IV '+Number(v[2]).toFixed(2)+'%'
+          + (nq>0 ? '<br><span style="color:#e6b25a">qc 标记 '+nq+' 行</span>' : '');
       }},
     xAxis3D:{type:'value', name:'|Δ|', min:0.05, max:0.95, nameGap:12,
       nameTextStyle:{color:'#9fadbe', fontSize:11},
@@ -380,7 +417,10 @@ function lineOption(u){
       borderColor:'rgba(57,211,195,.35)', textStyle:{color:'#e8eef7', fontSize:12},
       formatter:function(p){
         var it = p[0];
-        return it.axisValue + '<br>ATM30 IV <b>' + (it.value==null?'--':it.value.toFixed(2)+'%') + '</b>';
+        var di = (it.dataIndex!=null) ? it.dataIndex : DATA.dates.indexOf(it.axisValue);
+        var nq = (di>=0) ? qcCount(DATA.dates[di], CUR) : 0;
+        return it.axisValue + '<br>ATM30 IV <b>' + (it.value==null?'--':it.value.toFixed(2)+'%') + '</b>'
+          + (nq>0 ? '<br><span style="color:#e6b25a">qc 标记 '+nq+' 行</span>' : '');
       }},
     xAxis:{type:'category', data:DATA.dates, boundaryGap:false,
       axisLine:{lineStyle:{color:'#2b3542'}}, axisTick:{show:false},
@@ -420,6 +460,15 @@ function setFrame(fi, fromSlider){
   var d = DATA.dates[IDX];
   document.getElementById('dateBig').textContent = d.slice(5);
   document.getElementById('dateSub').textContent = d.slice(0,4) + ' · 第 ' + (IDX+1) + '/60 日';
+  var isPartial = (DATA.partialDates || []).indexOf(d) >= 0;
+  document.getElementById('dateFlag').style.display = isPartial ? 'block' : 'none';
+  var nqDay = qcCount(d, CUR), qcEl = document.getElementById('dateQc');
+  if(nqDay > 0){
+    qcEl.textContent = '⚠ ' + nqDay + ' 行质检标记';
+    qcEl.style.display = 'block';
+  }else{
+    qcEl.style.display = 'none';
+  }
   document.getElementById('dateTxt').textContent = d;
   document.getElementById('idxTxt').textContent = String(IDX+1);
   var sl = document.getElementById('slider');
@@ -433,6 +482,7 @@ function setFrame(fi, fromSlider){
     '<span class="tag">DTE <i>'+(rows.length?rows[0].dte+'–'+rows[rows.length-1].dte:'--')+'</i> 天</span>' +
     '<span class="tag">Δ 网格 <i>0.10–0.90</i></span>' +
     '<span class="tag">有效点 <i>'+nv+'/'+cs+'</i></span>' +
+    (nqDay>0 ? '<span class="tag warn">qc 标记 <i>'+nqDay+'</i></span>' : '') +
     '<span class="tag">IV 轴 <i>'+DATA.zrange[CUR][0].toFixed(0)+'–'+DATA.zrange[CUR][1].toFixed(0)+'%</i></span>';
   draw3d();
   drawLine(false);

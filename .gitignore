@@ -9,3 +9,5 @@ journal.csv
 ledger.csv
 trades.csv
 codex_*.log
+.codex_progress_*.md
+.pytest_cache/

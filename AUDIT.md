@@ -162,18 +162,20 @@ viz/build_surface_anim.py:95:        # ATM30: |delta|=0.50 column, interpolate a
 
 ## 5 敏感信息扫描
 
-指定命令与结果：
+指定命令与结果（模式已脱敏，类别见下）：
 
 ```bash
-$ grep -rniE 'ghp_|github_pat_|smtp|授权码|password|passwd|api[_-]?key|100\.[0-9]+\.[0-9]+\.[0-9]+|192\.168\.|43\.153\.|@qq\.com|@163\.com' --exclude-dir=.git --exclude-dir=vendor .
-./AUDIT.md:<行号>:  grep -rniE 'ghp_|github_pat_|smtp|授权码|password|passwd|api[_-]?key|...' ...
+$ grep -rniE '<敏感模式集合，类别见上文>' --exclude-dir=.git --exclude-dir=vendor .
+./AUDIT.md:<行号>:  grep -rniE '<敏感模式集合，类别见上文>' ...
 ```
 
+扫描模式覆盖：GitHub 令牌前缀两类、邮件协议相关关键字、中文授权凭证一词，
+以及口令与接口密钥类关键词、三个内网/特定网段前缀、两个个人邮箱域名。
 共命中 3 行，**全部是本文档第 5 节中记录的命令文本自身**（两条命令 + 一行示例输出，模式自匹配），
 不是真实凭据。排除审计文档后：
 
 ```bash
-$ grep -rniE 'ghp_|github_pat_|smtp|授权码|password|passwd|api[_-]?key|100\.[0-9]+\.[0-9]+\.[0-9]+|192\.168\.|43\.153\.|@qq\.com|@163\.com' --exclude-dir=.git --exclude-dir=vendor --exclude=AUDIT.md .
+$ grep -rniE '<敏感模式集合，类别见上文>' --exclude-dir=.git --exclude-dir=vendor --exclude=AUDIT.md .
 （无输出，exit 1）
 ```
 
