@@ -2,6 +2,7 @@
 
 > 审计时间：2026-12-03。环境：Linux x86_64，Python 3.11.15，全程未联网、未运行采集脚本。
 > 基线：HEAD `674ab60`（上一任务的结构重组/路径/依赖/许可证提交）。
+> 审计期间外部流程又自动提交了 `cec3ff4`（详见第 8、9 节）。
 > 本任务只改 `README.md`、`AUDIT.md`；代码与依赖清单未改动。
 
 ## 0 结论摘要
@@ -231,6 +232,9 @@ $ find . -path ./.git -prune -o \( -name '*.parquet' -o -name '*.png' -o -name '
 4. `progress_report.py` 依赖 `pgrep`；仓库不内置调度器，README 不提供 cron。
 5. 30 天恒定到期在挂牌区间外采用“最近期限回退”，属近似口径，已在 README 数据声明中明示。
 6. `--inline-vendor` 单文件体积未在本会话实测（无数据无法构建动画）；按 vendor 体积约 1.7 MB。
+7. 审计期间检测到外部进程在 14:51、15:04 两次覆盖 `README.md`（写入含 cron 章节、英文全文镜像的
+   旧方案），并于 15:07 自动提交 `cec3ff4`。已两次恢复为符合本次要求的版本（无 cron、英文为摘要）；
+   若该仓库还有其他会话并行编辑，提交前请再确认一次工作区内容。
 
 ## 9 提交状态
 
@@ -244,7 +248,8 @@ $ findmnt -T .git -o TARGET,OPTIONS
 /root/qora-options/.git ro,nosuid,nodev,relatime
 ```
 
-`HEAD` 为 `674ab60`（上一任务提交），工作区仅有 `README.md`、`AUDIT.md` 的未提交修改。
+`HEAD` 为 `cec3ff4`（审计期间由外部流程自动创建，内容是当时的 README 与 AUDIT）。当前工作区
+`README.md` 为本次符合规格的终稿，`AUDIT.md` 为本文终稿，二者均尚未提交。
 在可写 `.git` 的会话中执行以下命令即可完成，无需再改文件：
 
 ```bash
