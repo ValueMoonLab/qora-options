@@ -33,6 +33,18 @@ def build():
         except Exception:
             return None
 
+    def _read_parquet_optional(path, required):
+        """读 parquet 并校验必需列；文件/列缺失或异常时返回 None（绝不编造）。"""
+        try:
+            if not os.path.exists(path):
+                return None
+            d = pd.read_parquet(path)
+        except Exception:
+            return None
+        if d is None or d.empty or any(c not in d.columns for c in required):
+            return None
+        return d
+
     FEE, SLIP = 4.6, 0.003
     NM = {"510050": "上证50ETF", "510300": "沪深300ETF", "510500": "中证500ETF",
           "588000": "科创50ETF", "588080": "科创50ETF(深)"}
@@ -50,6 +62,87 @@ def build():
     v = pd.read_parquet(_vrp)
     v["date"] = pd.to_datetime(v["date"])
     L = v[v.date == v.date.max()].set_index("underlying")
+
+
+    def _kpi_card(title, rows, note=""):
+        if not rows:
+            return (f'<div class="card"><div class="hd"><b>{title}</b></div>'
+                    f'<div class="kv"><span>暂无数据</span></div></div>')
+        note_html = f'<div class="op2">{note}</div>' if note else ""
+        return (f'<div class="card"><div class="hd"><b>{title}</b></div>'
+                f'<div class="kv">{"".join(rows)}</div>{note_html}</div>')
+
+    # 今日 KPI 四卡：各数据源独立降级，缺失即“暂无数据”。取各文件自身 max(date)。
+    _ts = _read_parquet_optional(DATA / "vrp_ts.parquet", ["date", "underlying"])
+    iv_rows, vrp_rows, band_rows = [], [], []
+    if _ts is not None:
+        _ts = _ts.copy()
+        _ts["date"] = pd.to_datetime(_ts["date"])
+        latest = _ts[_ts.date == _ts.date.max()].set_index("underlying")
+        latest = latest[~latest.index.duplicated(keep="last")]
+        for u in NM:
+            if u not in latest.index:
+                continue
+            r = latest.loc[u]
+            if "iv30" in latest.columns:
+                iv = r.get("iv30")
+                if pd.notna(iv):
+                    iv_rows.append(f'<span>{NM[u]} <b>{float(iv)*100:.1f}%</b></span>')
+            if "vrp20_pct" in latest.columns:
+                pct = r.get("vrp20_pct")
+                if pd.notna(pct):
+                    v2 = r.get("vrp20") if "vrp20" in latest.columns else None
+                    vtxt = ""
+                    if v2 is not None and pd.notna(v2):
+                        vcls = "g" if float(v2) > 0 else "r"
+                        vtxt = f' · VRP <b class="{vcls}">{float(v2)*100:+.1f}</b>'
+                    vrp_rows.append(f'<span>{NM[u]} <b>{float(pct)*100:.0f}</b>{vtxt}</span>')
+                    p25 = r.get("vrp20_p25") if "vrp20_p25" in latest.columns else None
+                    p75 = r.get("vrp20_p75") if "vrp20_p75" in latest.columns else None
+                    if p25 is not None and p75 is not None and pd.notna(p25) and pd.notna(p75):
+                        band_rows.append(f'{NM[u]} {float(p25)*100:+.1f}~{float(p75)*100:+.1f}')
+
+    sk_rows = []
+    _sk = _read_parquet_optional(DATA / "skew_metrics.parquet", ["date", "underlying", "skew_25d"])
+    if _sk is not None:
+        _sk = _sk.copy()
+        _sk["date"] = pd.to_datetime(_sk["date"])
+        latest = _sk[_sk.date == _sk.date.max()].set_index("underlying")
+        latest = latest[~latest.index.duplicated(keep="last")]
+        for u in NM:
+            if u not in latest.index:
+                continue
+            val = latest.loc[u].get("skew_25d")
+            if pd.notna(val):
+                cls = "r" if float(val) > 0 else "g"
+                sk_rows.append(f'<span>{NM[u]} <b class="{cls}">{float(val)*100:+.1f}</b></span>')
+
+    ss_rows = []
+    _be = _read_parquet_optional(DATA / "etf_iv_skew_by_expiry.parquet",
+                                 ["date", "underlying", "dte", "atm_iv"])
+    if _be is not None:
+        _be = _be.copy()
+        _be["date"] = pd.to_datetime(_be["date"])
+        latest = _be[_be.date == _be.date.max()]
+        for u in NM:
+            g = latest[(latest.underlying == u) & latest.atm_iv.notna()].dropna(subset=["dte"])
+            g = g.sort_values("dte")
+            if g.dte.nunique() < 2:
+                continue
+            near, far = g.iloc[0], g.iloc[-1]
+            slope = float(far.atm_iv) - float(near.atm_iv)
+            cls = "g" if slope > 0 else "r"
+            ss_rows.append(f'<span>{NM[u]} <b class="{cls}">{slope*100:+.1f}</b></span>')
+
+    vrp_note = "分位=近 250 日 vrp20 分位（≥60 样本，0~100）"
+    if band_rows:
+        vrp_note += "；P25~P75：" + " · ".join(band_rows)
+    kpi_cards = (
+        _kpi_card("今日 IV30", iv_rows, "各标的 30 天恒定到期 ATM IV")
+        + _kpi_card("VRP 分位", vrp_rows, vrp_note)
+        + _kpi_card("偏斜 25Δ", sk_rows, "skew_25d = IV25Δput − IV25Δcall（百分点）；正=认沽更贵")
+        + _kpi_card("曲面陡度", ss_rows, "远月 − 近月 ATM IV（百分点）；正=远月更贵（contango）")
+    )
 
 
     def svg_lines(h, w=340, ht=170):
@@ -238,6 +331,7 @@ def build():
     </style></head><body><div class="wrap">
     <h1>ETF 期权波动率看板</h1><div class="sub">{last.date()} · 每日 15:35 自动更新</div>
     {hero}
+    <h2>今日 KPI</h2>{kpi_cards}
     <h2>各标的</h2>{''.join(cards)}
     <h2>中位 IV 走势 · 近 250 日</h2><div class="card">{legend}{svg_lines(h)}</div>
     <h2>VRP · 期权比实际波动贵多少</h2><div class="card">

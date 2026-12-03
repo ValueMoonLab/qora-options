@@ -150,6 +150,10 @@ python3 viz/test_surface_anim.py
 | `scripts/merge_iv.py` | `--src-dir`、`--out` | 日文件 -> `$QORA_DATA_DIR/etf_option_iv.parquet` |
 | `scripts/iv_skew.py` | `--src`、`--out` | `etf_option_iv.parquet` -> `etf_iv_skew.parquet`（+ `_by_expiry`） |
 | `scripts/iv_vrp.py` | `--src`、`--out` | `etf_iv_skew.parquet` -> `etf_iv_vrp.parquet` |
+| `scripts/etf_daily.py` | `SYMBOL ...`、`--data-dir` | ETF 日线 -> `etf_daily/{symbol}.parquet` 缓存 |
+| `scripts/moneyness.py` | `--src-dir`、`--out`、`--days`、`--data-dir` | 日文件 -> `term_structure_by_moneyness.parquet` |
+| `scripts/skew_metrics.py` | `--src`、`--out`、`--days` | `etf_option_iv.parquet` -> `skew_metrics.parquet` |
+| `scripts/signals.py` | `--data-dir`、`--out`、`--iv-pct-thr`、`--vrp-pct-thr` | `vrp_ts.parquet` + `etf_iv_skew_by_expiry.parquet` -> `signals.csv` |
 | `scripts/build_mobile.py` | `--out` | 读日文件 + VRP + 台账，写 `dashboard/index.html` |
 | `scripts/daily_journal.py` | `--vrp`、`--journal` | `etf_iv_vrp.parquet` -> `journal.csv` |
 | `scripts/progress_report.py` | `--data-dir`、`--total`、`--proc` | 统计日文件数量，状态写 `.progress_state.json` |
@@ -165,6 +169,12 @@ python3 viz/test_surface_anim.py
 | `etf_iv_skew.parquet` | 30 天恒定到期 ATM / RR25 / BF25 / skew10 |
 | `etf_iv_skew_by_expiry.parquet` | 逐到期的标准化 10/25/50Δ IV |
 | `etf_iv_vrp.parquet` | VRP（ATM30 − RV10/20/60） |
+| `vrp_ts.parquet` | VRP 滚动序列（含 250 日分位，供 KPI / 信号） |
+| `skew_metrics.parquet` | 30 天恒定到期 skew_25d / risk_reversal / butterfly |
+| `term_structure_by_moneyness.parquet` | 按 `ln(K/F)` 网格的期限结构 IV |
+| `etf_daily/{symbol}.parquet` | ETF 日线缓存（`date` / `close`） |
+| `calendar/trading_days.parquet` | 交易日历缓存（`trade_date`，`YYYYMMDD`） |
+| `signals.csv` | `signals.py` 追加的信号日志（非交易指令） |
 | `dashboard/index.html` | 移动端看板 |
 | `dashboard/surface_anim.html` | 3D 曲面动画 |
 | `dashboard/vendor/` | 动画页面依赖的本地 js（用 `--inline-vendor` 时不需要） |

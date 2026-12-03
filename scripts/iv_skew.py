@@ -19,6 +19,10 @@ SRC = DATA / "etf_option_iv.parquet"
 OUT = DATA / "etf_iv_skew.parquet"
 TARGETS = (0.10, 0.25, 0.50)
 
+PER_COLS = ["date", "underlying", "expiry", "dte", "t_years", "atm_iv",
+            "iv_25c", "iv_25p", "iv_10c", "iv_10p", "rr_25", "bf_25", "skew_10"]
+CM_COLS = ["date", "underlying", "atm30", "rr25_30", "bf25_30", "skew10_30"]
+
 
 def expiry_date(code):
     """SSE ETF 期权：到期日为合约月第四个周三。"""
@@ -40,14 +44,20 @@ def interp_side(sub, xcol):
     return {t: (float(np.interp(t, x, y)) if x[0] <= t <= x[-1] else np.nan) for t in TARGETS}
 
 
-def main(src=SRC, out=OUT):
-    src, out = Path(src), Path(out)
-    if not src.exists():
-        raise SystemExit(f"找不到 {src}，请先运行 scripts/merge_iv.py")
-    df = pd.read_parquet(src)
+def prepare_iv(df):
+    """统一 date、过滤 iv∈(0,3)、计算 |delta|（供逐到期与恒定到期计算复用）。"""
+    df = df.copy()
     df["date"] = pd.to_datetime(df["date"])
     df = df[(df.iv > 0) & (df.iv < 3)]
     df["adelta"] = df.delta.abs()
+    return df
+
+
+def per_expiry_metrics(df):
+    """逐 (date, underlying, expiry) 标准化到 10/25/50Δ，返回 dte>=3 的逐到期表。
+
+    df 需已通过 prepare_iv（含 date/underlying/expiry/cp/iv/adelta）。
+    """
     rows = []
     for (d, u, e), g in df.groupby(["date", "underlying", "expiry"], sort=False):
         cp = interp_side(g[g.cp == "call"], "adelta")
@@ -62,9 +72,17 @@ def main(src=SRC, out=OUT):
                      "rr_25": (c25 - p25) if np.isfinite(c25) and np.isfinite(p25) else np.nan,
                      "bf_25": ((c25 + p25) / 2 - atm) if np.isfinite(c25) and np.isfinite(p25) and np.isfinite(atm) else np.nan,
                      "skew_10": (c10 - p10) if np.isfinite(c10) and np.isfinite(p10) else np.nan})
-    per = pd.DataFrame(rows)
-    per = per[per.dte >= 3]
+    per = pd.DataFrame(rows, columns=PER_COLS)
+    return per[per["dte"] >= 3].reset_index(drop=True)
 
+
+def constant_maturity_30(per, target_days=30):
+    """把逐到期指标换算到 target_days（默认 30）恒定到期。
+
+    ATM 在总方差空间线性插值；RR/BF 是有符号差值，直接线性插值。
+    目标期限落在已挂牌期限区间外时回退到最近期限（不跨日填充、不编造）。
+    返回列：date, underlying, atm30, rr25_30, bf25_30, skew10_30。
+    """
     # 30 天恒定到期：ATM 在总方差空间线性插值；RR/BF 是有符号差值，直接线性插值。
     # 30 天落在已挂牌期限区间外时，回退到最近期限（不跨日填充、不编造）。
     cm = []
@@ -72,24 +90,33 @@ def main(src=SRC, out=OUT):
         g = g.dropna(subset=["atm_iv"]).sort_values("dte")
         if g.empty:
             continue
-        T30 = 30 / 365.0
+        T30 = target_days / 365.0
         rec = {"date": d, "underlying": u}
         for col, name in [("atm_iv", "atm30"), ("rr_25", "rr25_30"), ("bf_25", "bf25_30"), ("skew_10", "skew10_30")]:
             s = g.dropna(subset=[col])
-            if len(s) >= 2 and s.dte.min() <= 30 <= s.dte.max():
+            if len(s) >= 2 and s.dte.min() <= target_days <= s.dte.max():
                 if col == "atm_iv":
                     w = s[col].to_numpy(float) ** 2 * s.t_years.to_numpy(float)
                     wv = np.interp(T30, s.t_years.to_numpy(float), w)
                     rec[name] = float(np.sqrt(max(wv, 0) / T30))
                 else:
-                    rec[name] = float(np.interp(30.0, s.dte.to_numpy(float), s[col].to_numpy(float)))
+                    rec[name] = float(np.interp(float(target_days), s.dte.to_numpy(float), s[col].to_numpy(float)))
             elif len(s) >= 1:
-                k = (s.dte - 30).abs().idxmin()
+                k = (s.dte - target_days).abs().idxmin()
                 rec[name] = float(s.loc[k, col])
             else:
                 rec[name] = np.nan
         cm.append(rec)
-    cm = pd.DataFrame(cm)
+    return pd.DataFrame(cm, columns=CM_COLS)
+
+
+def main(src=SRC, out=OUT):
+    src, out = Path(src), Path(out)
+    if not src.exists():
+        raise SystemExit(f"找不到 {src}，请先运行 scripts/merge_iv.py")
+    df = prepare_iv(pd.read_parquet(src))
+    per = per_expiry_metrics(df)
+    cm = constant_maturity_30(per)
 
     out.parent.mkdir(parents=True, exist_ok=True)
     by_expiry = out.with_name(out.stem + "_by_expiry.parquet")
