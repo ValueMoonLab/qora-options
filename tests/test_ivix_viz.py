@@ -30,7 +30,7 @@ OFFICIAL_ROWS = [
     ("2018-02-15", 9999.0),   # 窗口后，必须丢弃
 ]
 
-QIVIX_ROWS = [
+QVIX_ROWS = [
     ("20150625", "default", 1.0),    # 窗口前，必须丢弃
     ("20150626", "default", 31.0),
     ("20150701", "default", 26.0),
@@ -53,7 +53,7 @@ def _official(rows=OFFICIAL_ROWS):
     })
 
 
-def _qivix(rows=QIVIX_ROWS):
+def _qvix(rows=QVIX_ROWS):
     return pd.DataFrame({
         "date": [r[0] for r in rows],
         "variant_id": [r[1] for r in rows],
@@ -62,12 +62,12 @@ def _qivix(rows=QIVIX_ROWS):
         "rate_mode": "fixed",
         "rate": 0.03,
         "strike_truncation": "two-consecutive",
-        "qivix": [r[2] for r in rows],
+        "qvix": [r[2] for r in rows],
     })
 
 
-def _payload(rows_official=OFFICIAL_ROWS, rows_qivix=QIVIX_ROWS, report=None):
-    return biv.build_payload(_official(rows_official), _qivix(rows_qivix),
+def _payload(rows_official=OFFICIAL_ROWS, rows_qvix=QVIX_ROWS, report=None):
+    return biv.build_payload(_official(rows_official), _qvix(rows_qvix),
                              report=report)
 
 
@@ -83,7 +83,7 @@ def test_official_rows_outside_window_are_dropped():
     assert max(v for v in payload["official"] if v is not None) == 30.0
 
 
-def test_qivix_rows_outside_window_are_dropped():
+def test_qvix_rows_outside_window_are_dropped():
     payload = _payload()
     # 2015-06-25 的 default=1.0 不应出现在对齐序列中
     assert 1.0 not in payload["variants"]["default"]
@@ -180,17 +180,17 @@ def test_render_has_mobile_and_disclaimer_bits(tmp_path):
 def test_empty_official_window_raises():
     only_outside = [("2015-06-25", 1.0), ("2018-02-15", 2.0)]
     with pytest.raises(ValueError, match="窗口内无数据"):
-        biv.build_payload(_official(only_outside), _qivix())
+        biv.build_payload(_official(only_outside), _qvix())
 
 
 def test_missing_default_variant_raises():
-    rows = [r for r in QIVIX_ROWS if r[1] != "default"]
+    rows = [r for r in QVIX_ROWS if r[1] != "default"]
     with pytest.raises(ValueError, match="default"):
-        biv.build_payload(_official(), _qivix(rows))
+        biv.build_payload(_official(), _qvix(rows))
 
 
-def test_empty_qivix_raises():
-    empty = pd.DataFrame({"date": [], "variant_id": [], "qivix": []})
+def test_empty_qvix_raises():
+    empty = pd.DataFrame({"date": [], "variant_id": [], "qvix": []})
     with pytest.raises(ValueError, match="default"):
         biv.build_payload(_official(), empty)
 
@@ -203,7 +203,7 @@ def test_cli_writes_output(tmp_path):
     data_dir.mkdir()
     official_path = tmp_path / "official.parquet"
     _official().to_parquet(official_path, index=False)
-    _qivix().to_parquet(data_dir / "qivix_ts.parquet", index=False)
+    _qvix().to_parquet(data_dir / "qvix_ts.parquet", index=False)
     out = data_dir / "dashboard" / "ivix_compare.html"
 
     rc = biv.main(["--data-dir", str(data_dir),

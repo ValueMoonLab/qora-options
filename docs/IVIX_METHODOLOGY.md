@@ -1,6 +1,6 @@
 # SSE 50ETF 期权 iVIX 参数化复现方法
 
-> **文件定位**：本文说明 `scripts/opt_daily_fetch.py`、`scripts/qivix.py`、
+> **文件定位**：本文说明 `scripts/opt_daily_fetch.py`、`scripts/qvix.py`、
 > `scripts/ivix_compare.py`、`viz/build_ivix_compare.py` 所实现的数据口径与算法。
 > 文中所有数字均可由第 10 节命令在本地快照上复算。
 >
@@ -107,20 +107,20 @@ sigma^2 = (2/T) * sum_i [ dK_i / K_i^2 * exp(r*T) * Q(K_i) ]
 ```text
 w    = (T2 - 30/365) / (T2 - T1)
 var  = w * var1 + (1 - w) * var2
-qivix = 100 * sqrt(max(var, 0))
+qvix = 100 * sqrt(max(var, 0))
 ```
 
 - 若只有一个有效月份，直接使用该月方差，`w_near = NaN`，**不做跨日或跨月外推**。
 - 若因展期规则导致近月被弃、剩余两个月都长于 30 天，上述线性权重可能大于 1，
   形成短端线性外推；这是白皮书 30 天目标在短端数据不足时的已知局限。
-- `qivix` 单位为**百分数年化波动率**（`27.32` 表示 27.32%），与仓库其他 IV 表的
+- `qvix` 单位为**百分数年化波动率**（`27.32` 表示 27.32%），与仓库其他 IV 表的
   “小数年化”不同。
 
 ### 3.3 与官方口径的关系（中英均须保留）
 
 **官方 iVIX 算法细节未公开；本复现是参数化近似，不代表官方口径。** 具体差异
 至少包括：官方合约筛选与展期规则、报价有效性/中间价、到期日节假日顺延、极端
-行情日处理、是否使用成交量为零过滤等均未知。因此本项目的 `qivix` 只能用于
+行情日处理、是否使用成交量为零过滤等均未知。因此本项目的 `qvix` 只能用于
 “同源数据下的参数敏感性对照”，不能替代官方 iVIX 作为权威指标。
 
 ## 4. 参数开关与默认值
@@ -185,7 +185,7 @@ qivix = 100 * sqrt(max(var, 0))
 
 ## 8. 变体清单
 
-`scripts/qivix.py --suite` 输出 `default` 加 5 个单变量变体，共 6 个：
+`scripts/qvix.py --suite` 输出 `default` 加 5 个单变量变体，共 6 个：
 
 | `variant_id` | 覆盖 | 相对 default 的改动 | 用途 |
 |---|---:|---|---|
@@ -224,9 +224,9 @@ python3 scripts/opt_daily_fetch.py \
   --start 20150626 --end 20180214 --data-dir data
 
 # 2) 计算：default + 5 个单变量变体
-python3 scripts/qivix.py --suite \
+python3 scripts/qvix.py --suite \
   --start 20150626 --end 20180214 \
-  --data-dir data --out data/qivix_ts.parquet
+  --data-dir data --out data/qvix_ts.parquet
 
 # 3) 对照：官方窗口 vs 参数化复现，输出 JSON + Markdown
 python3 scripts/ivix_compare.py \
@@ -248,7 +248,7 @@ python3 -m pytest tests/ -q
 # 130 passed
 ```
 
-可核对的产出规模：`qivix_ts.parquet` 共 3,708 行；`default` 644 行、
+可核对的产出规模：`qvix_ts.parquet` 共 3,708 行；`default` 644 行、
 `rate_implied` 488 行、其余四个变体各 644 行。`reports/ivix_compare.json`
 的 `overall_default_vs_official` 在 644 个对齐日上给出
 `Pearson=0.9893`、`MAE=1.8421`、`RMSE=2.4629`、`mean_diff=-1.6863`（百分点）。
@@ -259,7 +259,7 @@ python3 -m pytest tests/ -q
 # Parametric iVIX Reconstruction for SSE 50ETF Options
 
 > **Purpose**: this document specifies the data contract and algorithm implemented
-> by `scripts/opt_daily_fetch.py`, `scripts/qivix.py`, `scripts/ivix_compare.py`,
+> by `scripts/opt_daily_fetch.py`, `scripts/qvix.py`, `scripts/ivix_compare.py`,
 > and `viz/build_ivix_compare.py`. Every number below can be recomputed with the
 > commands in Section 10.
 >
@@ -380,7 +380,7 @@ Among expiries still alive on the valuation day, find the adjacent pair spanning
 ```text
 w     = (T2 - 30/365) / (T2 - T1)
 var   = w * var1 + (1 - w) * var2
-qivix = 100 * sqrt(max(var, 0))
+qvix = 100 * sqrt(max(var, 0))
 ```
 
 - If only one expiry is valid, use its variance directly with `w_near = NaN`.
@@ -389,7 +389,7 @@ qivix = 100 * sqrt(max(var, 0))
   longer than 30 days, the linear weight can exceed 1, which is a linear
   short-end extrapolation. This is a known limitation of the 30-day target when
   short-dated data are insufficient.
-- `qivix` is in **percent annualized volatility** (`27.32` means 27.32%), unlike
+- `qvix` is in **percent annualized volatility** (`27.32` means 27.32%), unlike
   the decimal annualized IV convention used elsewhere in this repository.
 
 ### 3.3 Relationship to the official convention (required in both languages)
@@ -398,7 +398,7 @@ qivix = 100 * sqrt(max(var, 0))
 parametric approximation and does not represent the official methodology.**
 Known-unknowns include the official contract filters and roll rule, mid-quote and
 quote-validity treatment, holiday expiry rollover, extreme-day handling, and
-whether zero-volume strikes are filtered. Therefore `qivix` is suitable only for
+whether zero-volume strikes are filtered. Therefore `qvix` is suitable only for
 parameter-sensitivity comparisons on the same underlying data; it is not a
 substitute for official iVIX as an authoritative indicator.
 
@@ -476,7 +476,7 @@ rule selects 201601/201602, so the day still skips.
 
 ## 8. Variant Inventory
 
-`scripts/qivix.py --suite` emits `default` plus five one-factor variants, six in
+`scripts/qvix.py --suite` emits `default` plus five one-factor variants, six in
 total:
 
 | `variant_id` | Coverage | Change from default | Purpose |
@@ -523,9 +523,9 @@ python3 scripts/opt_daily_fetch.py \
   --start 20150626 --end 20180214 --data-dir data
 
 # 2) Compute: default plus five one-factor variants
-python3 scripts/qivix.py --suite \
+python3 scripts/qvix.py --suite \
   --start 20150626 --end 20180214 \
-  --data-dir data --out data/qivix_ts.parquet
+  --data-dir data --out data/qvix_ts.parquet
 
 # 3) Compare: official window vs reconstruction; JSON + Markdown
 python3 scripts/ivix_compare.py \
@@ -547,7 +547,7 @@ python3 -m pytest tests/ -q
 # 130 passed
 ```
 
-Checkable output sizes: `qivix_ts.parquet` has 3,708 rows; `default` 644,
+Checkable output sizes: `qvix_ts.parquet` has 3,708 rows; `default` 644,
 `rate_implied` 488, and the other four variants 644 each. On 644 aligned days,
 `reports/ivix_compare.json` reports
 `Pearson=0.9893`, `MAE=1.8421`, `RMSE=2.4629`, `mean_diff=-1.6863` (percentage

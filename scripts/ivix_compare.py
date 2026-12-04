@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""官方 iVIX 段 vs 参数化复现 qivix 的对照与差异归因。
+"""官方 iVIX 段 vs 参数化复现 qvix 的对照与差异归因。
 
 背景与口径
 ----------
 - 官方数据只包含一段可确认的官方序列：``2015-06-26 -> 2018-02-14``（约 648
   个交易日）。该窗口之外的行来源不明（第三方续算），本脚本读入官方表后**立即
   按窗口过滤**，绝不使用窗口外的任何行。
-- 复现侧读取 ``$QORA_DATA_DIR/qivix_ts.parquet``；变体以文件中实际存在为准
+- 复现侧读取 ``$QORA_DATA_DIR/qvix_ts.parquet``；变体以文件中实际存在为准
   （通常为 default / settle / roll3 / roll14 / rate_implied / trunc_zero）。
 - 两侧按日期取交集对齐，缺失不填充；任一侧缺失的日期直接不参与当日统计。
 - 展期事件日取 ``opt_daily/opt_basic_50etf.parquet`` 中 ``delist_date``
@@ -26,7 +26,7 @@
 
 内存纪律
 --------
-官方表与 qivix 表本身都很小（官方原始 ~2853 行，窗口内 648 行；qivix 数千
+官方表与 qvix 表本身都很小（官方原始 ~2853 行，窗口内 648 行；qvix 数千
 行），因此按需整表读取，但官方表读入后立即过滤窗口；不做逐日全量历史加载。
 
 用法
@@ -49,7 +49,7 @@ import pandas as pd
 
 DATA = Path(os.environ.get("QORA_DATA_DIR", "./data"))
 DEFAULT_OFFICIAL = Path("/root/.hermes/data/ivix_official_50etf.parquet")
-QIVIX_NAME = "qivix_ts.parquet"
+QVIX_NAME = "qvix_ts.parquet"
 BASIC_REL = Path("opt_daily") / "opt_basic_50etf.parquet"
 REPORT_JSON = "ivix_compare.json"
 REPORT_MD = "ivix_compare.md"
@@ -90,18 +90,18 @@ def _coerce_official(official_df: pd.DataFrame) -> pd.DataFrame:
     return out.sort_values("date").reset_index(drop=True)
 
 
-def _coerce_qivix(qivix_df: pd.DataFrame) -> pd.DataFrame:
-    """标准化 qivix 表为 date(datetime)/variant_id/qivix。"""
-    out = qivix_df.copy()
+def _coerce_qvix(qvix_df: pd.DataFrame) -> pd.DataFrame:
+    """标准化 qvix 表为 date(datetime)/variant_id/qvix。"""
+    out = qvix_df.copy()
     if pd.api.types.is_datetime64_any_dtype(out["date"]):
         out["date"] = pd.to_datetime(out["date"]).dt.normalize()
     else:
         out["date"] = pd.to_datetime(
             out["date"].astype(str), format="%Y%m%d", errors="coerce")
     out["variant_id"] = out["variant_id"].astype(str)
-    out["qivix"] = pd.to_numeric(out["qivix"], errors="coerce")
+    out["qvix"] = pd.to_numeric(out["qvix"], errors="coerce")
     out = out.replace([np.inf, -np.inf], np.nan)
-    out = out.dropna(subset=["date", "qivix"]).drop_duplicates(
+    out = out.dropna(subset=["date", "qvix"]).drop_duplicates(
         ["date", "variant_id"], keep="last")
     return out
 
@@ -118,10 +118,10 @@ def load_official(path, start=OFFICIAL_START, end=OFFICIAL_END) -> pd.DataFrame:
     return df.sort_values("date").reset_index(drop=True)
 
 
-def load_qivix(path) -> pd.DataFrame:
-    """读取参数化复现结果（长表），返回标准化后的 date/variant_id/qivix。"""
+def load_qvix(path) -> pd.DataFrame:
+    """读取参数化复现结果（长表），返回标准化后的 date/variant_id/qvix。"""
     df = pd.read_parquet(path)
-    return _coerce_qivix(df)
+    return _coerce_qvix(df)
 
 
 def load_roll_days(path, start=OFFICIAL_START, end=OFFICIAL_END) -> list:
@@ -199,12 +199,12 @@ def slice_window(series: pd.Series, start, end) -> pd.Series:
 # ---------------------------------------------------------------- variants
 
 
-def variant_series(qivix_df: pd.DataFrame) -> dict:
-    """把长表拆成 variant_id -> date 索引的 qivix Series。"""
-    df = _coerce_qivix(qivix_df)
+def variant_series(qvix_df: pd.DataFrame) -> dict:
+    """把长表拆成 variant_id -> date 索引的 qvix Series。"""
+    df = _coerce_qvix(qvix_df)
     out = {}
     for variant_id, sub in df.groupby("variant_id", sort=False):
-        series = sub.set_index("date")["qivix"].sort_index()
+        series = sub.set_index("date")["qvix"].sort_index()
         out[str(variant_id)] = series
     return out
 
@@ -231,12 +231,12 @@ def closest_to_official(sensitivity: dict) -> dict:
             "by_rmse": by_rmse[0], "by_rmse_value": by_rmse[2]}
 
 
-def compute_sensitivity(official_df, qivix_df):
+def compute_sensitivity(official_df, qvix_df):
     """各变体 vs default 与各变体 vs 官方的总体敏感性表。"""
     off = _coerce_official(official_df).set_index("date")["close"].sort_index()
-    series_map = variant_series(qivix_df)
+    series_map = variant_series(qvix_df)
     if DEFAULT_VARIANT not in series_map:
-        raise ValueError("qivix 数据缺少 default 变体，无法计算敏感性")
+        raise ValueError("qvix 数据缺少 default 变体，无法计算敏感性")
     default = series_map[DEFAULT_VARIANT]
     sensitivity = {}
     for variant_id in _variant_order(series_map):
@@ -313,14 +313,14 @@ def roll_attribution(rep, off, roll_days, trading_days,
 # ---------------------------------------------------------------- report
 
 
-def build_report(official_df, qivix_df, roll_days,
-                 official_path=None, qivix_path=None) -> dict:
+def build_report(official_df, qvix_df, roll_days,
+                 official_path=None, qvix_path=None) -> dict:
     """组装全部对照与归因数字。"""
     off_df = _coerce_official(official_df)
     off = off_df.set_index("date")["close"].sort_index()
-    series_map = variant_series(qivix_df)
+    series_map = variant_series(qvix_df)
     if DEFAULT_VARIANT not in series_map:
-        raise ValueError("qivix 数据缺少 default 变体，无法计算总体对照")
+        raise ValueError("qvix 数据缺少 default 变体，无法计算总体对照")
     default = series_map[DEFAULT_VARIANT]
     order = _variant_order(series_map)
     trading_days = list(off.index)
@@ -341,7 +341,7 @@ def build_report(official_df, qivix_df, roll_days,
 
     roll = roll_attribution(default, off, roll_days, trading_days,
                             k=ROLL_WINDOW)
-    sensitivity, closest = compute_sensitivity(official_df, qivix_df)
+    sensitivity, closest = compute_sensitivity(official_df, qvix_df)
 
     roll_days_in_window = [
         d for d in roll_days
@@ -350,7 +350,7 @@ def build_report(official_df, qivix_df, roll_days,
 
     meta = {
         "official_path": str(official_path) if official_path is not None else None,
-        "qivix_path": str(qivix_path) if qivix_path is not None else None,
+        "qvix_path": str(qvix_path) if qvix_path is not None else None,
         "official_window": {
             "start": OFFICIAL_START.isoformat(),
             "end": OFFICIAL_END.isoformat(),
@@ -403,7 +403,7 @@ def _fmt(value, digits: int = 4) -> str:
 def render_markdown(report: dict) -> str:
     """把报告渲染成中性措辞的 markdown（差异 / 敏感性，不作可靠性判断）。"""
     lines = []
-    lines.append("# 官方 iVIX 段 vs 参数化复现 qivix：对照与差异归因")
+    lines.append("# 官方 iVIX 段 vs 参数化复现 qvix：对照与差异归因")
     lines.append("")
     lines.append(
         "> 官方 iVIX 算法细节未公开；本复现为参数化近似，**不代表官方口径**。"
@@ -550,19 +550,19 @@ def main(data_dir=None, official=None, out_dir=None) -> dict:
 
     if not official_path.exists():
         raise SystemExit(f"找不到官方 iVIX parquet：{official_path}")
-    qivix_path = data_dir / QIVIX_NAME
-    if not qivix_path.exists():
-        raise SystemExit(f"找不到复现结果 parquet：{qivix_path}")
+    qvix_path = data_dir / QVIX_NAME
+    if not qvix_path.exists():
+        raise SystemExit(f"找不到复现结果 parquet：{qvix_path}")
     basic_path = data_dir / BASIC_REL
     if not basic_path.exists():
         raise SystemExit(f"找不到合约基础表：{basic_path}")
 
     official_df = load_official(official_path)
-    qivix_df = load_qivix(qivix_path)
+    qvix_df = load_qvix(qvix_path)
     roll_days = load_roll_days(basic_path)
 
-    report = build_report(official_df, qivix_df, roll_days,
-                          official_path=official_path, qivix_path=qivix_path)
+    report = build_report(official_df, qvix_df, roll_days,
+                          official_path=official_path, qvix_path=qvix_path)
     json_path, md_path = write_outputs(report, out_dir)
 
     overall = report["overall_default_vs_official"]
@@ -576,7 +576,7 @@ def main(data_dir=None, official=None, out_dir=None) -> dict:
 
 def cli(argv=None) -> None:
     ap = argparse.ArgumentParser(
-        description="官方 iVIX 段 vs 参数化复现 qivix 的对照与差异归因")
+        description="官方 iVIX 段 vs 参数化复现 qvix 的对照与差异归因")
     ap.add_argument("--data-dir", default=None,
                     help="数据根目录（默认 $QORA_DATA_DIR 或 ./data）")
     ap.add_argument("--official", default=None,

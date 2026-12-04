@@ -1,6 +1,6 @@
 """synthetic test data only — never write to data/; zero network.
 
-覆盖 ``scripts/qivix.py``（VIX 白皮书参数化复现）的核心口径：
+覆盖 ``scripts/qvix.py``（VIX 白皮书参数化复现）的核心口径：
 
 - Black-Scholes 解析解对照（手写正态 CDF，不依赖 scipy，也不用被测实现）；
 - 展期边界 ``dte == roll_days`` 与 ``roll_days + 1``；
@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import qivix
+import qvix
 
 DAYS_PER_YEAR = 365.0
 TARGET_YEARS = 30.0 / DAYS_PER_YEAR
@@ -64,7 +64,7 @@ def _otm_chain(sigma: float, forward: float = 2.5, rate: float = 0.03,
                band: float = 0.40, volume: float = 100.0):
     """合成 OTM 价格链：K<K0 用 put，K>K0 用 call，K=K0 取均值。"""
     strikes = _dense_strikes(forward, step=step, band=band)
-    k0 = qivix.select_k0(strikes, forward)
+    k0 = qvix.select_k0(strikes, forward)
     assert k0 is not None
     rows = []
     for strike in strikes:
@@ -104,8 +104,8 @@ def _raw_month_chain(month: str, day: date, sigma: float,
                      step: float = 0.025, band: float = 0.40,
                      volume: float = 100.0) -> pd.DataFrame:
     """为某个 ``s_month`` 合成原始 call/put 链（T 由到期日推算）。"""
-    expiry = qivix.s_month_to_expiry(month)
-    T = qivix.year_fraction(day, expiry)
+    expiry = qvix.s_month_to_expiry(month)
+    T = qvix.year_fraction(day, expiry)
     strikes = _dense_strikes(forward, step=step, band=band)
     rows = []
     for strike in strikes:
@@ -131,15 +131,15 @@ def _wing_chain(k0: float, vols) -> pd.DataFrame:
 
 @pytest.mark.parametrize("sigma", [0.25, 0.5])
 def test_variance_matches_black_scholes(sigma):
-    """密集 OTM 链喂给 compute_variance，QIVIX 应逼近 100*sigma（±1 点）。"""
+    """密集 OTM 链喂给 compute_variance，QVIX 应逼近 100*sigma（±1 点）。"""
     chain, k0 = _otm_chain(sigma)
 
-    sigma2 = qivix.compute_variance(chain, forward=2.5, k0=k0,
+    sigma2 = qvix.compute_variance(chain, forward=2.5, k0=k0,
                                     rate=0.03, T=TARGET_YEARS)
     assert sigma2 is not None
-    qivix_points = 100.0 * math.sqrt(max(sigma2, 0.0))
+    qvix_points = 100.0 * math.sqrt(max(sigma2, 0.0))
 
-    assert abs(qivix_points - 100.0 * sigma) <= 1.0
+    assert abs(qvix_points - 100.0 * sigma) <= 1.0
     # 方差也应贴近 sigma^2
     assert abs(sigma2 - sigma ** 2) <= 0.02
 
@@ -150,7 +150,7 @@ def test_compute_expiry_recovers_forward_and_sigma():
     expiry = day + timedelta(days=30)  # 恰好 T = 30/365
     df = _full_chain(0.25)
 
-    result, status = qivix.compute_expiry(
+    result, status = qvix.compute_expiry(
         df, expiry, day, "close", "fixed", 0.03, "two-consecutive")
 
     assert status == "ok"
@@ -167,16 +167,16 @@ def test_roll_boundary_at_and_after_roll_days():
     roll = 7
 
     at_boundary = [("near", roll), ("mid", 45), ("far", 75)]
-    assert qivix.select_expiries(at_boundary, roll_days=roll) == ["mid", "far"]
+    assert qvix.select_expiries(at_boundary, roll_days=roll) == ["mid", "far"]
 
     just_after = [("near", roll + 1), ("mid", 45), ("far", 75)]
-    assert qivix.select_expiries(just_after, roll_days=roll) == ["near", "mid"]
+    assert qvix.select_expiries(just_after, roll_days=roll) == ["near", "mid"]
 
 
 def test_roll_without_next_next_falls_back_to_single_far():
     """近月被展期但没有次远月时，退化为单个远月。"""
     candidates = [("near", 7), ("far", 45)]
-    assert qivix.select_expiries(candidates, roll_days=7) == ["far"]
+    assert qvix.select_expiries(candidates, roll_days=7) == ["far"]
 
 
 # ---------------------------------------------------------------- c) 截断规则
@@ -187,8 +187,8 @@ def test_truncation_two_and_third_zero_cut_same_place():
     k0 = 2.5
     chain = _wing_chain(k0, vols=[10, 0, 0, 10])
 
-    zero_volume = qivix.truncate_chain(chain, k0, "zero-volume")
-    two_consecutive = qivix.truncate_chain(chain, k0, "two-consecutive")
+    zero_volume = qvix.truncate_chain(chain, k0, "zero-volume")
+    two_consecutive = qvix.truncate_chain(chain, k0, "two-consecutive")
 
     expected = [2.5, 2.6]
     assert zero_volume["strike"].tolist() == pytest.approx(expected)
@@ -200,8 +200,8 @@ def test_truncation_isolated_zero_kept_by_two_consecutive():
     k0 = 2.5
     chain = _wing_chain(k0, vols=[10, 0, 10, 0])
 
-    zero_volume = qivix.truncate_chain(chain, k0, "zero-volume")
-    two_consecutive = qivix.truncate_chain(chain, k0, "two-consecutive")
+    zero_volume = qvix.truncate_chain(chain, k0, "zero-volume")
+    two_consecutive = qvix.truncate_chain(chain, k0, "two-consecutive")
 
     assert zero_volume["strike"].tolist() == pytest.approx([2.5, 2.6])
     assert two_consecutive["strike"].tolist() == pytest.approx(
@@ -213,9 +213,9 @@ def test_truncation_isolated_zero_kept_by_two_consecutive():
 
 def test_select_k0_is_nearest_strike_at_or_below_forward():
     strikes = [2.3, 2.4, 2.5, 2.6]
-    assert qivix.select_k0(strikes, 2.55) == pytest.approx(2.5)
-    assert qivix.select_k0(strikes, 2.4) == pytest.approx(2.4)  # 允许相等
-    assert qivix.select_k0(strikes, 2.2) is None                # 无下方行权价
+    assert qvix.select_k0(strikes, 2.55) == pytest.approx(2.5)
+    assert qvix.select_k0(strikes, 2.4) == pytest.approx(2.4)  # 允许相等
+    assert qvix.select_k0(strikes, 2.2) is None                # 无下方行权价
 
 
 def test_build_otm_chain_uses_put_call_and_k0_mean():
@@ -229,7 +229,7 @@ def test_build_otm_chain_uses_put_call_and_k0_mean():
         {"exercise_price": 2.6, "call_put": "P", "close": 0.40, "vol": 2.0},
     ])
 
-    chain = qivix.build_otm_chain(df, k0, price_col="close")
+    chain = qvix.build_otm_chain(df, k0, price_col="close")
     by_strike = chain.set_index("strike")
 
     assert by_strike.loc[2.4, "price"] == pytest.approx(0.05)  # 下方用 put
@@ -248,7 +248,7 @@ def test_interpolation_weight_formula():
     t2 = 50.0 / DAYS_PER_YEAR
     var1, var2 = 0.04, 0.09
 
-    var, w = qivix.interpolate_variance(t1, t2, var1, var2)
+    var, w = qvix.interpolate_variance(t1, t2, var1, var2)
 
     expected_w = (t2 - TARGET_YEARS) / (t2 - t1)
     assert w == pytest.approx(expected_w)
@@ -258,37 +258,37 @@ def test_interpolation_weight_formula():
 def test_single_month_does_not_extrapolate():
     """只有一个有效月份：直接使用其方差，w_near 为 NaN。"""
     # 退化输入：t2 <= t1 时直接返回第一段方差，权重 1。
-    var, w = qivix.interpolate_variance(0.1, 0.1, 0.0625, 0.01)
+    var, w = qvix.interpolate_variance(0.1, 0.1, 0.0625, 0.01)
     assert var == pytest.approx(0.0625)
     assert w == 1.0
 
-    day = qivix.s_month_to_expiry("202002") - timedelta(days=20)
+    day = qvix.s_month_to_expiry("202002") - timedelta(days=20)
     only_month = _raw_month_chain("202002", day, 0.25)
-    row = qivix.compute_day(only_month, day, qivix.Variant("t"))
+    row = qvix.compute_day(only_month, day, qvix.Variant("t"))
 
     assert row is not None
     assert row["n_days_used"] == 1
     assert math.isnan(row["w_near"])
     assert math.isnan(row["t_far_years"])
-    assert row["qivix"] == pytest.approx(25.0, abs=1.0)
+    assert row["qvix"] == pytest.approx(25.0, abs=1.0)
 
 
 def test_two_month_weight_matches_formula():
     """两个有效月份时，返回的 w_near 必须等于插值公式。"""
     near, far = "202002", "202003"
-    day = qivix.s_month_to_expiry(near) - timedelta(days=20)
+    day = qvix.s_month_to_expiry(near) - timedelta(days=20)
     df = pd.concat([
         _raw_month_chain(near, day, 0.25),
         _raw_month_chain(far, day, 0.40),
     ], ignore_index=True)
 
-    row = qivix.compute_day(df, day, qivix.Variant("t"))
+    row = qvix.compute_day(df, day, qvix.Variant("t"))
 
     assert row is not None
     assert row["n_days_used"] == 2
     t1, t2 = row["t_near_years"], row["t_far_years"]
     assert row["w_near"] == pytest.approx((t2 - TARGET_YEARS) / (t2 - t1))
-    assert 25.0 < row["qivix"] < 40.0  # 介于两个月 sigma 之间
+    assert 25.0 < row["qvix"] < 40.0  # 介于两个月 sigma 之间
 
 
 # ---------------------------------------------------------------- f) 剔除/跳过
@@ -309,32 +309,32 @@ def test_build_otm_chain_drops_nonpositive_and_missing_prices():
         {"exercise_price": 2.7, "call_put": "C", "close": 0.05, "vol": 4.0},
     ])
 
-    chain = qivix.build_otm_chain(df, k0, price_col="close")
+    chain = qvix.build_otm_chain(df, k0, price_col="close")
     assert chain["strike"].tolist() == pytest.approx([2.4, 2.5, 2.7])
     assert (chain["price"] > 0).all()
 
 
 def test_invalid_day_returns_none_without_fill():
     day = date(2020, 2, 6)
-    variant = qivix.Variant("t")
+    variant = qvix.Variant("t")
 
     # 空表
-    assert qivix.compute_day(pd.DataFrame(), day, variant) is None
+    assert qvix.compute_day(pd.DataFrame(), day, variant) is None
     # 缺少 s_month 列
-    assert qivix.compute_day(pd.DataFrame({"x": [1]}), day, variant) is None
+    assert qvix.compute_day(pd.DataFrame({"x": [1]}), day, variant) is None
     # 全部价格 <=0（无法反推 F）
     bad = _raw_month_chain("202002", day, 0.25)
     bad["close"] = 0.0
     bad["settle"] = 0.0
-    assert qivix.compute_day(bad, day, variant) is None
+    assert qvix.compute_day(bad, day, variant) is None
     # 只剩已到期月份
     expired = _raw_month_chain("202001", day, 0.25)
-    assert qivix.compute_day(expired, day, variant) is None
+    assert qvix.compute_day(expired, day, variant) is None
 
 
 def test_compute_day_none_is_not_a_zero_row():
     """跳过必须返回 None，不能填充成 0 或 NaN 行。"""
     day = date(2020, 2, 6)
-    result = qivix.compute_day(pd.DataFrame(), day, qivix.Variant("t"))
+    result = qvix.compute_day(pd.DataFrame(), day, qvix.Variant("t"))
     assert result is None
     assert not isinstance(result, (pd.Series, pd.DataFrame))

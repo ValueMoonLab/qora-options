@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""官方 iVIX vs 参数化复现 qivix 的对照主图（单文件静态 HTML）。
+"""官方 iVIX vs 参数化复现 qvix 的对照主图（单文件静态 HTML）。
 
 用法: python3 viz/build_ivix_compare.py [--data-dir DIR] [--official FILE]
           [--out HTML] [--vendor DIR]
 
 输入
 ----
-- ``$QORA_DATA_DIR/qivix_ts.parquet``：长表 ``date / variant_id / qivix``。
+- ``$QORA_DATA_DIR/qvix_ts.parquet``：长表 ``date / variant_id / qvix``。
 - ``$QORA_DATA_DIR/../.hermes/data/ivix_official_50etf.parquet``（默认
   ``/root/.hermes/data/ivix_official_50etf.parquet``）：官方 iVIX 表。
 - ``$QORA_DATA_DIR/reports/ivix_compare.json``：若存在则展示其总体指标；
@@ -96,19 +96,19 @@ def window_official(df, start=OFFICIAL_START, end=OFFICIAL_END) -> pd.DataFrame:
     return out.sort_values("date").reset_index(drop=True)
 
 
-def _coerce_qivix(df, start=OFFICIAL_START, end=OFFICIAL_END) -> pd.DataFrame:
-    """标准化 qivix 长表并裁到官方窗口。"""
-    _check_columns(df, ("date", "variant_id", "qivix"), "qivix 数据")
-    out = df.loc[:, ["date", "variant_id", "qivix"]].copy()
+def _coerce_qvix(df, start=OFFICIAL_START, end=OFFICIAL_END) -> pd.DataFrame:
+    """标准化 qvix 长表并裁到官方窗口。"""
+    _check_columns(df, ("date", "variant_id", "qvix"), "qvix 数据")
+    out = df.loc[:, ["date", "variant_id", "qvix"]].copy()
     if pd.api.types.is_datetime64_any_dtype(out["date"]):
         out["date"] = pd.to_datetime(out["date"]).dt.normalize()
     else:
         out["date"] = pd.to_datetime(
             out["date"].astype(str), format="%Y%m%d", errors="coerce")
     out["variant_id"] = out["variant_id"].astype(str)
-    out["qivix"] = pd.to_numeric(out["qivix"], errors="coerce")
+    out["qvix"] = pd.to_numeric(out["qvix"], errors="coerce")
     out = out.replace([np.inf, -np.inf], np.nan)
-    out = out.dropna(subset=["date", "qivix"])
+    out = out.dropna(subset=["date", "qvix"])
     out = out.drop_duplicates(["date", "variant_id"], keep="last")
     start_ts, end_ts = pd.Timestamp(start).normalize(), pd.Timestamp(end).normalize()
     out = out[(out["date"] >= start_ts) & (out["date"] <= end_ts)]
@@ -116,10 +116,10 @@ def _coerce_qivix(df, start=OFFICIAL_START, end=OFFICIAL_END) -> pd.DataFrame:
 
 
 def variant_series(df) -> dict:
-    """qivix 长表 -> {variant_id: date 索引的 qivix Series}。"""
+    """qvix 长表 -> {variant_id: date 索引的 qvix Series}。"""
     out = {}
     for vid, sub in df.groupby("variant_id", sort=False):
-        out[str(vid)] = sub.set_index("date")["qivix"].sort_index()
+        out[str(vid)] = sub.set_index("date")["qvix"].sort_index()
     return out
 
 
@@ -179,10 +179,10 @@ def _align(series, dates):
 # ---------------------------------------------------------------- payload
 
 
-def build_payload(official_df, qivix_df, report=None) -> dict:
+def build_payload(official_df, qvix_df, report=None) -> dict:
     """Pure: 构建页面数据。
 
-    Raises ``ValueError``（友好中文，不写 HTML）当官方窗口内无数据、qivix
+    Raises ``ValueError``（友好中文，不写 HTML）当官方窗口内无数据、qvix
     缺少 default 变体或两侧没有任何可比日期。
     """
     off = window_official(official_df)
@@ -191,10 +191,10 @@ def build_payload(official_df, qivix_df, report=None) -> dict:
             f"官方 iVIX 在 {OFFICIAL_START.isoformat()} 至 "
             f"{OFFICIAL_END.isoformat()} 窗口内无数据")
 
-    qiv = _coerce_qivix(qivix_df)
+    qiv = _coerce_qvix(qvix_df)
     series_map = variant_series(qiv)
     if DEFAULT_VARIANT not in series_map:
-        raise ValueError("qivix 数据缺少 default 变体，无法对照")
+        raise ValueError("qvix 数据缺少 default 变体，无法对照")
 
     dates = sorted(set(off["date"].tolist())
                    | {d for s in series_map.values() for d in s.index.tolist()})
@@ -278,13 +278,13 @@ def render_html(payload, out, vendor=DEFAULT_VENDOR):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(
-        description="官方 iVIX vs 参数化复现 qivix 的对照主图（单文件 HTML）")
+        description="官方 iVIX vs 参数化复现 qvix 的对照主图（单文件 HTML）")
     ap.add_argument("--data-dir", default=None,
                     help="数据根目录（默认 $QORA_DATA_DIR 或 ./data）")
     ap.add_argument("--official", default=str(DEFAULT_OFFICIAL),
                     help="官方 iVIX parquet")
-    ap.add_argument("--qivix", default=None,
-                    help="复现结果 parquet（默认 <data-dir>/qivix_ts.parquet）")
+    ap.add_argument("--qvix", default=None,
+                    help="复现结果 parquet（默认 <data-dir>/qvix_ts.parquet）")
     ap.add_argument("--report", default=None,
                     help="对照报告 JSON（默认 <data-dir>/reports/ivix_compare.json）")
     ap.add_argument("--out", default=None,
@@ -295,22 +295,22 @@ def main(argv=None):
 
     data_dir = Path(args.data_dir) if args.data_dir else DATA
     official_path = Path(args.official)
-    qivix_path = Path(args.qivix) if args.qivix else data_dir / "qivix_ts.parquet"
+    qvix_path = Path(args.qvix) if args.qvix else data_dir / "qvix_ts.parquet"
     report_path = (Path(args.report) if args.report
                    else data_dir / "reports" / "ivix_compare.json")
     out = Path(args.out) if args.out else data_dir / "dashboard" / "ivix_compare.html"
 
     if not official_path.exists():
         raise SystemExit(f"找不到官方 iVIX parquet：{official_path}")
-    if not qivix_path.exists():
-        raise SystemExit(f"找不到复现结果 parquet：{qivix_path}")
+    if not qvix_path.exists():
+        raise SystemExit(f"找不到复现结果 parquet：{qvix_path}")
 
     official_df = pd.read_parquet(official_path)
-    qivix_df = pd.read_parquet(qivix_path)
+    qvix_df = pd.read_parquet(qvix_path)
     report = load_report(report_path)
 
     try:
-        payload = build_payload(official_df, qivix_df, report=report)
+        payload = build_payload(official_df, qvix_df, report=report)
     except ValueError as exc:
         raise SystemExit(f"iVIX 对照页生成失败：{exc}")
 

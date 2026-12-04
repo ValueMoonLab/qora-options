@@ -41,8 +41,8 @@ def _write_official(path, rows):
     return path
 
 
-def _write_qivix(path, rows):
-    """rows: list[(date_yyyymmdd, variant_id, qivix)]。"""
+def _write_qvix(path, rows):
+    """rows: list[(date_yyyymmdd, variant_id, qvix)]。"""
     df = pd.DataFrame({
         "date": [r[0] for r in rows],
         "variant_id": [r[1] for r in rows],
@@ -51,7 +51,7 @@ def _write_qivix(path, rows):
         "rate_mode": "fixed",
         "rate": 0.03,
         "strike_truncation": "two-consecutive",
-        "qivix": [r[2] for r in rows],
+        "qvix": [r[2] for r in rows],
     })
     df.to_parquet(path, index=False)
     return path
@@ -141,14 +141,14 @@ def test_build_report_ignores_out_of_window_rows(tmp_path):
         ("2015-07-03", 30.0),
         ("2018-02-15", 9999.0),
     ])
-    qivix = _write_qivix(tmp_path / "qivix.parquet", [
+    qvix = _write_qvix(tmp_path / "qvix.parquet", [
         ("20150701", "default", 10.0),
         ("20150702", "default", 20.0),
         ("20150703", "default", 30.0),
     ])
     off_df = ivc.load_official(official)
-    qivix_df = ivc.load_qivix(qivix)
-    report = ivc.build_report(off_df, qivix_df, roll_days=[])
+    qvix_df = ivc.load_qvix(qvix)
+    report = ivc.build_report(off_df, qvix_df, roll_days=[])
     overall = report["overall_default_vs_official"]
     assert overall["n"] == 3
     assert overall["mae"] == pytest.approx(0.0)
@@ -197,11 +197,11 @@ def test_report_segment_sample_counts(tmp_path):
              "2017-12-31", "2018-02-01", "2018-02-14"]
     official = _write_official(
         tmp_path / "official.parquet", [(d, 10.0) for d in dates])
-    qivix = _write_qivix(
-        tmp_path / "qivix.parquet",
+    qvix = _write_qvix(
+        tmp_path / "qvix.parquet",
         [(d.replace("-", ""), "default", 10.0) for d in dates])
     report = ivc.build_report(
-        ivc.load_official(official), ivc.load_qivix(qivix), roll_days=[])
+        ivc.load_official(official), ivc.load_qvix(qvix), roll_days=[])
     seg = report["segments"]
     assert seg["crash2015"]["n"] == 2          # 06-26, 09-30
     assert seg["fuse201601"]["n"] == 2         # 01-01, 01-31
@@ -264,7 +264,7 @@ def test_variant_sensitivity_table(tmp_path):
     official = _write_official(
         tmp_path / "official.parquet",
         [(d, v) for d, v in zip(dates, [10.0, 20.0, 30.0])])
-    qivix = _write_qivix(tmp_path / "qivix.parquet", [
+    qvix = _write_qvix(tmp_path / "qvix.parquet", [
         ("20150701", "default", 12.0),
         ("20150702", "default", 18.0),
         ("20150703", "default", 33.0),
@@ -273,7 +273,7 @@ def test_variant_sensitivity_table(tmp_path):
         ("20150703", "settle", 32.0),
     ])
     sens, closest = ivc.compute_sensitivity(
-        ivc.load_official(official), ivc.load_qivix(qivix))
+        ivc.load_official(official), ivc.load_qvix(qvix))
 
     settle = sens["settle"]
     assert settle["vs_default"]["n"] == 3
@@ -301,7 +301,7 @@ def test_write_outputs_json_and_markdown(tmp_path):
     official = _write_official(
         tmp_path / "official.parquet",
         [(d, v) for d, v in zip(dates, [10.0, 20.0, 30.0])])
-    qivix = _write_qivix(tmp_path / "qivix.parquet", [
+    qvix = _write_qvix(tmp_path / "qvix.parquet", [
         ("20150701", "default", 11.0),
         ("20150702", "default", 19.0),
         ("20150703", "default", 31.0),
@@ -310,7 +310,7 @@ def test_write_outputs_json_and_markdown(tmp_path):
         ("20150703", "settle", 32.0),
     ])
     report = ivc.build_report(
-        ivc.load_official(official), ivc.load_qivix(qivix), roll_days=[])
+        ivc.load_official(official), ivc.load_qvix(qvix), roll_days=[])
     json_path, md_path = ivc.write_outputs(report, tmp_path / "reports")
 
     payload = json.loads(json_path.read_text(encoding="utf-8"))

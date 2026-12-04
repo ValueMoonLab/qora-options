@@ -143,6 +143,13 @@ def build():
         + _kpi_card("偏斜 25Δ", sk_rows, "skew_25d = IV25Δput − IV25Δcall（百分点）；正=认沽更贵")
         + _kpi_card("曲面陡度", ss_rows, "远月 − 近月 ATM IV（百分点）；正=远月更贵（contango）")
     )
+    cmp_entry = ""
+    if (DASH / "ivix_compare.html").exists():
+        cmp_entry = (
+            '<a class="card entry" href="ivix_compare.html">'
+            '<div class="hd"><b>QVIX 对照</b><span class="tag t-hold">查看</span></div>'
+            '<div class="kv"><span>官方 iVIX vs 参数化复现</span></div></a>'
+        )
 
 
     def svg_lines(h, w=340, ht=170):
@@ -314,6 +321,8 @@ def build():
     .je{{font-size:11px;color:#999;margin-top:4px;line-height:1.45}}
     .hero .row{{display:flex;gap:18px;margin-top:12px}}
     .card{{background:#fff;border-radius:12px;padding:12px 14px;margin-bottom:10px}}
+    a.card{{display:block;color:inherit;text-decoration:none}}
+    .card.entry .tag{{margin-left:auto}}
     .card .hd{{display:flex;align-items:center;gap:8px;font-size:15px}}
     .card .hd i{{width:8px;height:8px;border-radius:50%;display:inline-block}}
     .kv{{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:7px;font-size:13px;color:#666}}
@@ -331,7 +340,7 @@ def build():
     </style></head><body><div class="wrap">
     <h1>ETF 期权波动率看板</h1><div class="sub">{last.date()} · 每日 15:35 自动更新</div>
     {hero}
-    <h2>今日 KPI</h2>{kpi_cards}
+    <h2>今日 KPI</h2>{kpi_cards}{cmp_entry}
     <h2>各标的</h2>{''.join(cards)}
     <h2>中位 IV 走势 · 近 250 日</h2><div class="card">{legend}{svg_lines(h)}</div>
     <h2>VRP · 期权比实际波动贵多少</h2><div class="card">

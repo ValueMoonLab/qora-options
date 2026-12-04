@@ -163,7 +163,7 @@
 
 ## 4. iVIX 复现数据（Tushare 原始 + 参数化复现）
 
-> **单位例外**：本节 `qivix*` 为**百分数年化波动率**（`27.32 = 27.32%`），不是其他章节的“小数年化”。
+> **单位例外**：本节 `qvix*` 为**百分数年化波动率**（`27.32 = 27.32%`），不是其他章节的“小数年化”。
 > 本节同样遵守总则：无有效链、无报价、参数越界一律跳过/`null`，**不填充、不外推、不跨日补值**。
 
 ### 4.1 `opt_daily/od_YYYYMMDD.parquet`（Tushare 单日期权日线）
@@ -223,9 +223,9 @@
 
 > 本地快照示例：`requested_days=648`、`success=519`、`skipped=129`、`failed=0`、`gap_dates=[]`、`total_rows=68672`、`basic_contracts=1246`。
 
-### 4.4 `qivix_ts.parquet`（参数化复现长表）
+### 4.4 `qvix_ts.parquet`（参数化复现长表）
 
-`scripts/qivix.py` 产出；每行是「交易日 × 变体」。同 `variant_id` 的旧行在重算时被整体替换；缺失日不生成行。
+`scripts/qvix.py` 产出；每行是「交易日 × 变体」。同 `variant_id` 的旧行在重算时被整体替换；缺失日不生成行。
 
 | 列 | 类型 | 单位 | 口径 / 取值 | NaN 语义 |
 |---|---|---|---|---|
@@ -236,7 +236,7 @@
 | `rate_mode` | string | — | `fixed` / `implied` | 不允许空 |
 | `rate` | float64 | 小数年化 | `fixed` 为设定值；`implied` 为当日有效到期回归利率均值 | 不允许空 |
 | `strike_truncation` | string | — | `two-consecutive` / `zero-volume` | 不允许空 |
-| `qivix` | float64 | **百分数年化** | `100*sqrt(max(方差,0))`（30 天目标）；`27.32 = 27.32%` | 不生成行 |
+| `qvix` | float64 | **百分数年化** | `100*sqrt(max(方差,0))`（30 天目标）；`27.32 = 27.32%` | 不生成行 |
 | `n_days_used` | int64 | 个 | 参与插值的有效到期月数：`1` 或 `2` | 不允许空 |
 | `n_strikes_near` | int64 | 个 | 近月截断后 OTM 链行权价数 | 不允许空 |
 | `n_strikes_far` | int64 | 个 | 远月链行权价数；单月情形为 `0` | 单月 `0` |
@@ -256,7 +256,7 @@
 
 | 路径 | 类型 | 单位 | 口径 / 取值 |
 |---|---|---|---|
-| `meta.official_path` / `meta.qivix_path` | string | — | 输入文件路径 |
+| `meta.official_path` / `meta.qvix_path` | string | — | 输入文件路径 |
 | `meta.official_window` | object | — | `{start, end}`，固定官方窗口 |
 | `meta.official_rows_in_window` | int | 行 | 窗口内官方行数（648） |
 | `meta.variants_present` | string[] | — | 实际存在的 `variant_id` |
@@ -276,7 +276,7 @@
 | 键 | 类型 | 单位 | 语义 |
 |---|---|---|---|
 | `pearson` | float64 | 无量纲 | 同日对齐后的 Pearson 相关系数 |
-| `mae` / `rmse` | float64 | 百分点 | 绝对误差 / 均方根误差（`qivix` 与官方均为百分数） |
+| `mae` / `rmse` | float64 | 百分点 | 绝对误差 / 均方根误差（`qvix` 与官方均为百分数） |
 | `mean_diff` | float64 | 百分点 | `复现 − 官方` 的均值；负值表示复现偏低 |
 | `n` | int | 日 | 当日两侧均有效的对齐样本数 |
 

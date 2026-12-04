@@ -24,7 +24,7 @@
   相邻行权价间距取两侧邻点差的一半；端点使用单侧间距的一半。
 - 近远月按 30 天目标在方差层面线性插值：
   ``w = (T2 - 30/365) / (T2 - T1)``，``var = w*v1 + (1-w)*v2``，
-  ``qivix = 100 * sqrt(max(var, 0))``。若只有一个有效月份，直接使用该月方差，
+  ``qvix = 100 * sqrt(max(var, 0))``。若只有一个有效月份，直接使用该月方差，
   不外推。
 
 重要局限（务必阅读）
@@ -42,8 +42,8 @@
 
 用法
 ----
-``python3 scripts/qivix.py --start 20150626 --end 20150710``
-``python3 scripts/qivix.py --suite``
+``python3 scripts/qvix.py --start 20150626 --end 20150710``
+``python3 scripts/qvix.py --suite``
 
 ``--suite`` 的需求文字写了“默认+4 个单变量变体”，但实际枚举了 5 个单变量
 变体（settle/roll3/roll14/rate_implied/trunc_zero）。本实现按枚举全部执行，
@@ -63,11 +63,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-log = logging.getLogger("qora.qivix")
+log = logging.getLogger("qora.qvix")
 
 DATA = Path(os.environ.get("QORA_DATA_DIR", "./data"))
 BASIC_NAME = "opt_basic_50etf.parquet"
-OUT_NAME = "qivix_ts.parquet"
+OUT_NAME = "qvix_ts.parquet"
 
 DEFAULT_START = "20150626"
 DEFAULT_END = "20180214"
@@ -80,7 +80,7 @@ EPS = 1e-12
 
 OUT_COLUMNS = [
     "date", "variant_id", "price_source", "roll_days", "rate_mode", "rate",
-    "strike_truncation", "qivix", "n_days_used", "n_strikes_near",
+    "strike_truncation", "qvix", "n_days_used", "n_strikes_near",
     "n_strikes_far", "t_near_years", "t_far_years", "f_near", "f_far",
     "k0_near", "k0_far", "w_near",
 ]
@@ -454,7 +454,7 @@ def compute_expiry(df: pd.DataFrame, expiry: date, day: date,
 
 def compute_day(day_df: pd.DataFrame, day: date,
                 variant: Variant) -> dict | None:
-    """计算一个交易日的 QIVIX；无有效链时返回 None。"""
+    """计算一个交易日的 QVIX；无有效链时返回 None。"""
     if day_df is None or day_df.empty:
         return None
     if "s_month" not in day_df.columns:
@@ -495,7 +495,7 @@ def compute_day(day_df: pd.DataFrame, day: date,
         near, far = valid[0], valid[1]
         var, weight = interpolate_variance(
             near[1]["T"], far[1]["T"], near[1]["sigma2"], far[1]["sigma2"])
-        qivix = 100.0 * math.sqrt(max(var, 0.0))
+        qvix = 100.0 * math.sqrt(max(var, 0.0))
         n_days_used = 2
         n_near, n_far = near[1]["n_strikes"], far[1]["n_strikes"]
         t_near, t_far = near[1]["T"], far[1]["T"]
@@ -503,7 +503,7 @@ def compute_day(day_df: pd.DataFrame, day: date,
         k0_near, k0_far = near[1]["k0"], far[1]["k0"]
     else:
         only = valid[0][1]
-        qivix = 100.0 * math.sqrt(max(only["sigma2"], 0.0))
+        qvix = 100.0 * math.sqrt(max(only["sigma2"], 0.0))
         weight = float("nan")
         n_days_used = 1
         n_near, n_far = only["n_strikes"], 0
@@ -511,7 +511,7 @@ def compute_day(day_df: pd.DataFrame, day: date,
         f_near, f_far = only["forward"], float("nan")
         k0_near, k0_far = only["k0"], float("nan")
 
-    if not math.isfinite(qivix):
+    if not math.isfinite(qvix):
         return None
     if variant.rate_mode == "implied":
         rate = float(np.mean([result["rate"] for _, result in valid]))
@@ -526,7 +526,7 @@ def compute_day(day_df: pd.DataFrame, day: date,
         "rate_mode": variant.rate_mode,
         "rate": rate,
         "strike_truncation": variant.strike_truncation,
-        "qivix": float(qivix),
+        "qvix": float(qvix),
         "n_days_used": int(n_days_used),
         "n_strikes_near": int(n_near),
         "n_strikes_far": int(n_far),
@@ -671,7 +671,7 @@ def cli(argv=None) -> None:
     ap.add_argument("--data-dir", default=None,
                     help="数据根目录（默认 $QORA_DATA_DIR 或 ./data）")
     ap.add_argument("--out", default=None,
-                    help="输出 parquet（默认 $QORA_DATA_DIR/qivix_ts.parquet）")
+                    help="输出 parquet（默认 $QORA_DATA_DIR/qvix_ts.parquet）")
     ap.add_argument("--suite", action="store_true",
                     help="运行 default + 5 个单变量变体")
     args = ap.parse_args(argv)
@@ -710,7 +710,7 @@ def cli(argv=None) -> None:
               flush=True)
     print(f"共 {len(result)} 行 -> {out_path}", flush=True)
     if result.empty:
-        print("警告: 窗口内没有可输出的 QIVIX 行（无有效链/无成交日）",
+        print("警告: 窗口内没有可输出的 QVIX 行（无有效链/无成交日）",
               file=sys.stderr)
 
 
